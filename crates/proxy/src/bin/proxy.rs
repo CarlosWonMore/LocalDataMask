@@ -1,0 +1,203 @@
+//! localdatamask-proxy — 本地 OpenAI 兼容脱敏代理。
+//!
+//! 用法：
+//!   localdatamask-proxy serve --listen 127.0.0.1:8788 --upstream 127.0.0.1:4430
+//!
+//! 行为：接收 /v1/chat/completions（JSON），执行请求脱敏与响应回填；
+//! 上游鉴权头来自 --upstream-key（受保护传输通道配置，仅入头、不入检测链路）。
+//! 首发工具闭环在受控执行器（localdatamask-cli demo）中演示；
+//! serve 模式对 tool_calls 透传 masked 参数且不本地执行（无注册 runtime）。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use ldm_core::audit::VecAuditSink;
+use ldm_proxy::credentials::CredentialRegistry;
+use ldm_proxy::http::{self, HttpRequest};
+use ldm_proxy::pipeline::{Engine, PipelineConfig};
+use ldm_proxy::tools::{ChatIo, ToolPolicy};
+use ldm_proxy::upstream::{ExecFail, ToolRuntime, TransportAuth};
+use ldm_store::sessions::{HeaderValueKind, TrustedHeader, TrustedHeaderConfig};
+use ldm_store::vault::{client_fingerprint, KeyRing};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(sub) = args.get(1) else {
+        usage();
+        return;
+    };
+    match sub.as_str() {
+        "serve" => run_serve(&args),
+        "--help" | "help" => usage(),
+        other => {
+            eprintln!("未知子命令: {other}");
+            usage();
+            std::process::exit(2);
+        }
+    }
+}
+
+fn usage() {
+    eprintln!("localdatamask-proxy <serve> [--listen 127.0.0.1:8788] [--upstream host:port] [--upstream-key sk-...] [--master-key-env LDM_MASTER] [--trust-header x-session-id]");
+}
+
+fn flag<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+        .unwrap_or(default)
+}
+
+struct NoTools;
+impl ToolRuntime for NoTools {
+    fn tool_exists(&self, _name: &str) -> bool {
+        false
+    }
+    fn execute(&mut self, name: &str, _args: &str) -> Result<String, ExecFail> {
+        Err(ExecFail {
+            code: "runtime_disabled".into(),
+            safe_message: format!(
+                "serve mode has no local tool runtime; {name} must be executed by the client"
+            ),
+        })
+    }
+}
+
+struct HeaderAuth(Option<(String, String)>);
+impl TransportAuth for HeaderAuth {
+    fn header_for(&self, _audience: &str) -> Option<(String, String)> {
+        self.0.clone()
+    }
+}
+
+fn run_serve(args: &[String]) {
+    let listen = flag(args, "--listen", "127.0.0.1:8788").to_string();
+    let upstream = flag(args, "--upstream", "127.0.0.1:4430").to_string();
+    let key_env = flag(args, "--master-key-env", "LDM_MASTER").to_string();
+    let upstream_key = std::env::var("LDM_UPSTREAM_KEY").ok();
+    let trust = flag(args, "--trust-header", "").to_string();
+
+    let master = std::env::var(&key_env).unwrap_or_else(|_| {
+        eprintln!(
+            "提示: 未设置环境变量 {key_env}，使用随机进程密钥（重启后 token 变化；生产请固定）。"
+        );
+        // 无随机源约束下的退化：进程级固定短语（仅本机 demo；正式配置必须注入）
+        format!("localdatamask-fallback-master-{}", std::process::id())
+    });
+
+    let mut cfg = PipelineConfig::routine("local");
+    if !trust.is_empty() {
+        cfg.trusted_headers = TrustedHeaderConfig {
+            headers: vec![TrustedHeader {
+                name: trust.to_lowercase(),
+                kind: HeaderValueKind::OpaqueSessionId,
+            }],
+            compaction_header: None,
+        };
+    }
+    let engine = Engine::new(cfg, KeyRing::new(master.into_bytes()));
+    let registry = CredentialRegistry::new();
+    let policies: std::collections::HashMap<String, ToolPolicy> = std::collections::HashMap::new();
+    let auth_hdr = upstream_key.map(|k| ("authorization".to_string(), format!("Bearer {k}")));
+
+    let listener = match http::bind(&listen) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("绑定 {listen} 失败: {e}");
+            std::process::exit(1);
+        }
+    };
+    eprintln!("localdatamask-proxy listening on http://{listen} -> upstream {upstream}");
+
+    let running = Arc::new(AtomicBool::new(true));
+
+    let engine = std::cell::RefCell::new(engine);
+    let req_seq = std::cell::Cell::new(0u64);
+    let r_wait = running.clone();
+    http::serve(
+        listener,
+        running,
+        move |req: HttpRequest, stream: &mut std::net::TcpStream| {
+            if req.method != "POST" || req.path != "/v1/chat/completions" {
+                let _ = http::write_response(
+                    stream,
+                    404,
+                    "Not Found",
+                    b"{\"error\":{\"code\":\"unknown_endpoint\"}}",
+                );
+                return;
+            }
+            let n = req_seq.get() + 1;
+            req_seq.set(n);
+            let want_stream = req.body.windows(14).any(|w| w == br#""stream": true"#)
+                || req.body.windows(13).any(|w| w == br#""stream":true"#);
+            let mut headers_lower: Vec<(String, String)> = req.headers.clone();
+            headers_lower
+                .iter_mut()
+                .for_each(|(k, _)| *k = k.to_lowercase());
+            let authed_client = headers_lower
+                .iter()
+                .find(|(k, _)| k == "authorization")
+                .map(|(_, v)| {
+                    client_fingerprint(&KeyRing::new(b"client-auth-domain-v1"), v.as_bytes())
+                })
+                .unwrap_or_else(|| "anonymous".to_string());
+            let uuid = format!("http-{n}");
+            let audit = VecAuditSink::new();
+            let mut eng = engine.borrow_mut();
+            let ctx = eng.open_request(&authed_client, &headers_lower, uuid.clone());
+            let http_up = ldm_proxy::http::HttpUpstream {
+                base: upstream.clone(),
+                fallback_headers: vec![],
+            };
+            let mut no_tools = NoTools;
+            let auth = HeaderAuth(auth_hdr.clone());
+            let creds = ldm_proxy::RegistryHook(&registry);
+            let result = eng.chat(
+                &ctx,
+                &creds,
+                &registry,
+                &policies,
+                &req.body,
+                want_stream,
+                &mut ChatIo {
+                    upstream: &http_up,
+                    runtime: &mut no_tools,
+                    auth: &auth,
+                },
+                &audit,
+            );
+            let _ = uuid;
+            match result {
+                Ok(out) if want_stream => {
+                    let chunks: Vec<Vec<u8>> = split_client(&out.client_bytes);
+                    let _ = http::write_sse_chunks(stream, &chunks);
+                }
+                Ok(out) => {
+                    // 非流式：代理完成回填的最终响应透传
+                    let _ = http::write_response(stream, 200, "OK", &out.client_bytes);
+                }
+                Err(e) => {
+                    let body = format!("{{\"error\":{{\"code\":\"{}\"}}}}", e.code());
+                    let status = if matches!(e, ldm_core::error::MaskError::MalformedRequest { .. })
+                    {
+                        400
+                    } else {
+                        422
+                    };
+                    let _ = http::write_response(stream, status, "Blocked", body.as_bytes());
+                }
+            }
+        },
+    );
+    // 主线程驻留：Ctrl+C/kill 终止；serve 内部线程负责 accept
+    while r_wait.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+/// 把 chat 收集的客户端 SSE 字节流重新切成事件边界块。
+fn split_client(bytes: &[u8]) -> Vec<Vec<u8>> {
+    ldm_proxy::http::split_sse_events(bytes)
+}

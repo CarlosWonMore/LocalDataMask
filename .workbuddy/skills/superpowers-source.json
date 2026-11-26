@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/obra/superpowers",
+  "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+  "installedAt": "2026-11-26",
+  "scope": "project",
+  "installPath": ".workbuddy/skills",
+  "license": "MIT",
+  "upstreamHooksInstalled": false,
+  "notes": "Official skills only. OpenSpec remains the sole behavior and acceptance source of truth."
+}

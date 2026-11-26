@@ -1,0 +1,13 @@
+[package]
+name = "ldm-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 设计契约（design.md §1）：core 必须保持零第三方【运行时】依赖，
+# 不得出现 HTTP、OpenAI/MCP 厂商结构或任何 SDK。deps 段必须为空。
+[dependencies]
+
+[dev-dependencies]

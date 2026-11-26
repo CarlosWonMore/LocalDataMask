@@ -1,0 +1,93 @@
+# 需求 → 测试追踪矩阵（establish-core-privacy-contracts）
+
+> 生成方式：`python tools/gen_traceability.py`（Scenario 由 `openspec/.../specs/*/spec.md` 机械抽取到 `docs/scenarios.json`）。
+> 校验：`ldm-itest::matrix_check` 测试会在每次 `cargo test --workspace` 中核对
+> 本矩阵行与 spec.md 场景一一对应、无空行、无未映射。
+> 状态含义：通过=已有通过证据；通过(结构性/治理声明)=由类型设计或治理文档+文档校验测试承载；
+> 阻塞-非首发范围=首发 Non-Goal，另开 change 时必须有测试后才能改为通过。
+
+| Capability | Requirement | Scenario | 测试 | 状态 |
+| --- | --- | --- | --- | --- |
+| cache-reuse | Content block 内容身份 | 相同文本位于不同角色 | `ldm-store reuse::identity_differs_by_role_kind_domain_and_bytes` | 通过 |
+| cache-reuse | Content block 内容身份 | 相同内容位于不同隔离域 | `ldm-store reuse::no_cross_domain_reads` | 通过 |
+| cache-reuse | 精确匹配后复用已脱敏字节 | 未变化的历史块 | `ldm-itest e2e::content_block_exact_hit_skips_redetect` | 通过 |
+| cache-reuse | 精确匹配后复用已脱敏字节 | 原始 JSON 使用不同转义 | `ldm-store reuse::same_decoded_text_different_escape_bytes_are_distinct` | 通过 |
+| cache-reuse | 内容变化必须重新检测 | 历史块前部插入文本 | `ldm-itest e2e::prefix_inserted_block_must_redetect; ldm-itest mutation::mutation_reusing_old_spans_corrupts_prefixed_text` | 通过 |
+| cache-reuse | 内容变化必须重新检测 | 客户端删除中间历史块 | `ldm-itest e2e_gap::deleted_middle_block_keeps_untouched_later_blocks_reused` | 通过 |
+| cache-reuse | 每次发送完整请求 | 历史中间发生编辑 | `ldm-itest e2e::full_request_always_sent_not_delta; e2e_gap::deleted_middle_block...` | 通过 |
+| cache-reuse | 检测器升级的分级处理 | 常规模型版本升级 | `ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks` | 通过 |
+| cache-reuse | 检测器升级的分级处理 | 安全修复升级 | `ldm-itest e2e::security_fix_upgrade_blocks_stale_hits; mutation::mutation_ignoring_security_flag_serves_stale_cache` | 通过 |
+| cache-reuse | 检测器升级的分级处理 | 管理员显式重扫 | `ldm-itest e2e_gap::admin_rescan_invalidates_cache_with_events; ldm-store reuse::explicit_invalidate_reports_affected_block_count` | 通过 |
+| cache-reuse | 无跨请求状态时不得伪称复用 | 无标头连续请求 | `ldm-store reuse::request_visibility_is_ephemeral_per_uuid; ldm-itest e2e::no_header_requests_share_no_state` | 通过 |
+| credential-execution | 传输鉴权与文本脱敏隔离 | 代理转发需要上游 API Key | `ldm-itest e2e::registered_credential...(鉴权头注入) auth_header_channel_independent_of_body_detection` | 通过 |
+| credential-execution | 传输鉴权与文本脱敏隔离 | 请求体包含与鉴权头相同的文本 | `ldm-itest e2e::auth_header_channel_independent_of_body_detection` | 通过 |
+| credential-execution | 模型侧使用凭据引用 | 工具需要已配置凭据 | `ldm-itest e2e::registered_credential_text_to_ref_and_executor_resolves` | 通过 |
+| credential-execution | 模型侧使用凭据引用 | 未注册秘密出现在模型绑定文本 | `ldm-itest e2e::unregistered_credential_blocks_request; ldm-store engine::unregistered_credential_blocked` | 通过 |
+| credential-execution | 模型侧使用凭据引用 | 凭据发生轮换 | `ldm-proxy credentials::rotation_keeps_ref_but_changes_secret; ldm-store engine::registered_credential_becomes_stable_ref` | 通过 |
+| credential-execution | 按目标和权限解析引用 | 允许的工具使用允许的引用 | `ldm-proxy credentials::allowed_path_succeeds_and_otherwise_denied` | 通过 |
+| credential-execution | 按目标和权限解析引用 | 工具或字段不在白名单 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied; mutation::mutation_skipping_field_whitelist_expands_unauthorized_fields` | 通过 |
+| credential-execution | 按目标和权限解析引用 | 模型伪造未知引用 | `ldm-proxy credentials::unknown_ref_denied; ldm-itest e2e::unauthorized_tool...(ghost.tool 拒绝)` | 通过 |
+| credential-execution | 禁止向普通输出恢复秘密 | 模型要求在答复中显示 API Key | `ldm-itest e2e_gap::ref_token_in_model_text_shows_label_never_secret; mutation::mutation_allowing_text_secret_expansion_leaks_key` | 通过 |
+| credential-execution | 禁止向普通输出恢复秘密 | 恶意工具请求额外秘密字段 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied (note=Forbidden)` | 通过 |
+| credential-execution | 禁止未校验的令牌透传 | MCP 客户端令牌用于第三方 API | `ldm-proxy credentials::audience_mismatch_denies_transitive_forward` | 通过 |
+| credential-execution | 执行失败不得泄露秘密 | 下游返回认证失败 | `ldm-itest e2e_gap::downstream_401_is_sanitized_and_no_retry; ldm-mock-tools::unauthorized_failure_safe` | 通过 |
+| evaluation-data | 公开仓库仅允许审定的合成数据 | 新增公开合成样本 | `ldm-fixtures::provenance_ledger_matches_detector; manifest_files_all_parseable (generator/seed/review 字段)` | 通过 |
+| evaluation-data | 公开仓库仅允许审定的合成数据 | 真实文档经过可逆脱敏 | `ldm-fixtures::provenance 约定谓词（检出即须登记；可逆脱敏语料无法命中合成约定即红）; docs 模板第 2 节` | 通过 |
+| evaluation-data | 真实语料与金标准私有存放 | 标注人员处理真实语料 | `docs/evaluation-gold-standard-template.md 私有存储/访问审计字段; ldm-itest data_governance::gold_standard_template_contains_required_governance_fields` | 通过(治理声明) |
+| evaluation-data | 真实语料与金标准私有存放 | 发布评测结果 | `模板第 3 节发布格式(仅聚合字段); data_governance 模板断言` | 通过(治理声明) |
+| evaluation-data | 第三方数据集合规闸门 | 尚未评估 FedPII | `ldm-fixtures::fedpii_blocked_marker; ldm-itest data_governance::fedpii_blocked_until_written_review` | 通过 |
+| evaluation-data | 第三方数据集合规闸门 | 第三方数据审查未通过 | `同 27 闸门(仓库无第三方数据引用即通过, 引入即阻断)` | 通过 |
+| evaluation-data | 评测单元与覆盖分布明确 | 建立首发业务金标准 | `模板第 1 节字段(样本单位/实体计数/分布/复核比例); data_governance 模板断言` | 通过(治理声明) |
+| evaluation-data | 评测单元与覆盖分布明确 | 强格式项验收 | `ldm-detector::id_card_valid/id_card_invalid_checksum_rejected/phone_variants/bank_card/bank_card_spaced/email_basic (每类正例+无效校验位+近似负例)` | 通过 |
+| evaluation-data | 合成 CI 与业务验收分离 | 合成集取得满分 | `模板分离声明(合成满分≠业务); ldm-fixtures 仅 CI 定位` | 通过(治理声明) |
+| evaluation-data | 合成 CI 与业务验收分离 | 评估 L3 中文能力 | `模板第 3 节 L3 评估口径; 首发 Non-Goal(无 NER/L3) —— 规格落地为治理约束而非本 release 测试` | N/A-首发范围 |
+| evaluation-data | 数据版本与调测隔离 | 修改规则以修复漏检 | `模板调参隔离字段; ldm-itest e2e::security_fix_upgrade(版本链) + ldm-fixtures versions 记录` | 通过(治理声明) |
+| masking-core | 固定配置下的确定性脱敏 | 相同输入重复脱敏 | `ldm-store vault::deterministic_same_value_same_token; ldm-itest e2e::no_header_requests_share_no_state(逐字节)` | 通过 |
+| masking-core | 固定配置下的确定性脱敏 | 配置版本不同 | `ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks; ldm-itest mutation::mutation_ignoring_security_flag` | 通过 |
+| masking-core | 脱敏幂等与占位符保护 | 已脱敏文本再次进入内核 | `ldm-store engine::mask_is_idempotent_over_output; ldm-core placeholder::scan_multiple_adjacent(保护区)` | 通过 |
+| masking-core | 脱敏幂等与占位符保护 | 占位符与普通敏感值相邻 | `ldm-itest e2e_gap::adjacent_placeholder_zone_kept_while_new_secret_masked` | 通过 |
+| masking-core | 值派生占位符与映射唯一性 | 同值同类型重复出现 | `ldm-store vault::deterministic + vault_bind_idempotent(单映射)` | 通过 |
+| masking-core | 值派生占位符与映射唯一性 | 后缀碰撞 | `ldm-store vault::vault_bind_idempotent_and_collision_rejects` | 通过 |
+| masking-core | 值派生占位符与映射唯一性 | 不同类型包含相同文本 | `ldm-store vault::type_isolation_same_text` | 通过 |
+| masking-core | 普通敏感值的往返回填 | 普通文本完整往返 | `ldm-store engine::mask_then_rehydrate_roundtrip; ldm-itest e2e::e2e_downstream_rehydrates_plain_pii` | 通过 |
+| masking-core | 普通敏感值的往返回填 | 占位符跨越两个片段 | `ldm-store engine::streaming_reassembles_byte_split_token / streaming_three_chunk_split; ldm-itest e2e::cross_chunk_placeholder_rehydrated_once` | 通过 |
+| masking-core | 映射缺失与失败关闭 | vault 中不存在 token | `ldm-store engine::unknown_token_vault_miss; ldm-itest leak_scan::every_error_variant_text_is_secret_free` | 通过 |
+| masking-core | 映射缺失与失败关闭 | 回填中途发生错误 | `ldm-store engine::plain_text_between_tokens_and_miss_atomicity` | 通过 |
+| masking-core | 未修改内容与审计脱敏 | 无实体命中 | `ldm-codec json_span::no_patch_preserves_buffer_exactly; ldm-itest e2e_gap::no_entity_hit_returns_byte_identical_request` | 通过 |
+| masking-core | 未修改内容与审计脱敏 | 发生脱敏或回填错误 | `ldm-store engine::errors_and_debug_outputs_never_leak_secrets; ldm-itest leak_scan::audit_events_and_errors_never_contain_secrets + panics_do_not_leak_secrets` | 通过 |
+| session-isolation | 三类作用域相互独立 | 无标头请求连续执行两轮 | `ldm-itest e2e::no_header_requests_share_no_state(两轮独立+token 稳定)` | 通过 |
+| session-isolation | 三类作用域相互独立 | 当前请求需要回填 | `ldm-itest e2e::e2e_downstream_rehydrates_plain_pii(当轮回填)` | 通过 |
+| session-isolation | 可信会话标头复合键 | 相同标头值来自不同租户 | `ldm-store sessions::same_header_value_different_tenants_isolated; ldm-itest e2e::trusted_header_key_isolates_tenants` | 通过 |
+| session-isolation | 可信会话标头复合键 | 同一客户端更换 API Key | `ldm-store sessions::rotated_key_fingerprint_new_isolation_domain; ldm-itest e2e::rotated_client_key_changes_fingerprint_domain` | 通过 |
+| session-isolation | 无标头禁止启发式共享 | 两个会话具有相同首条提示和模型 | `ldm-itest e2e::headerless_first_prompt_collision_has_isolated_vaults (R2-Q2 回归)` | 通过 |
+| session-isolation | 无标头禁止启发式共享 | 两个请求复用同一连接 | `结构保证：StateScope 键不含连接/UA/IP 维度(open_request 签名仅 headers+uuid)；行为同 51 的无标头隔离; ldm-itest e2e::no_header_requests_share_no_state` | 通过(结构性) |
+| session-isolation | 会话键错误不得扩大为明文串台 | 会话状态存在但当前内容不匹配 | `ldm-itest e2e::prefix_inserted_block_must_redetect(加载状态后独立校验内容身份)` | 通过 |
+| session-isolation | 会话键错误不得扩大为明文串台 | 哈希校验通过但 vault 目标不受信任 | `ldm-store reuse::no_cross_domain_reads; ldm-itest mutation::mutation_connection_or_content_sharing_leaks_across_requests(危险镜像)` | 通过 |
+| session-isolation | 客户端压缩只失效前缀状态 | 收到压缩后首个主请求 | `ldm-itest e2e_gap(见 trusted_compaction) e2e::trusted_compaction_keeps_vault_but_bumps_generation` | 通过 |
+| session-isolation | 客户端压缩只失效前缀状态 | 标头来源不受信任或未启用 | `ldm-itest e2e::untrusted_compaction_header_does_not_change_state; ldm-store sessions::untrusted_header_falls_back_to_none` | 通过 |
+| session-isolation | 跨接入形态的作用域兼容 | Hook 与代理共享本地信任域 | `首发无 Hook 形态(Non-Goal)。类型层已预留：core::scope 导出 TokenScope/VaultVisibility 供未来形态对齐；跨形态传递测试另开 change` | 阻塞-非首发范围 |
+| session-isolation | 跨接入形态的作用域兼容 | Hook 与代理作用域不兼容 | `同 57。兜底语义已测：未知占位符一律 vault_miss 失败关闭(ldm-store engine::unknown_token_vault_miss)` | 阻塞-非首发范围 |
+| tool-calling | 工具控制字段保持原义 | OpenAI 工具调用 | `ldm-itest e2e::registered_credential.../mock_mcp...(id/name/结构保留断言); e2e_gap::downstream_401(assistant tool_calls id 保留于第二轮)` | 通过 |
+| tool-calling | 工具控制字段保持原义 | MCP 工具调用 | `ldm-mock-mcp::handles_tools_call_preserves_control_fields; ldm-itest e2e::mock_mcp_tools_call_control_fields_untouched` | 通过 |
+| tool-calling | 工具定义默认不进入普通脱敏 | 普通工具定义随请求发送 | `ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks` | 通过 |
+| tool-calling | 工具定义默认不进入普通脱敏 | 工具定义包含真实 API Key | `同上(含 sk-syn Key 的 tools → config_safety_error)` | 通过 |
+| tool-calling | 流式参数按调用独立累积 | 占位符被拆到多个 chunk | `ldm-store engine::streaming_three_chunk_split; ldm-itest e2e::cross_chunk_placeholder_rehydrated_once; downstream_parallel(Every(6) 任意切)` | 通过 |
+| tool-calling | 流式参数按调用独立累积 | 并行工具调用交错到达 | `ldm-itest e2e::downstream_parallel_tool_calls_isolated_and_complete; mutation::mutation_merging_parallel_buffers_corrupts_arguments` | 通过 |
+| tool-calling | 流式参数按调用独立累积 | JSON 在字符串或转义中间切断 | `ldm-itest e2e::downstream_parallel(Every(6) 切断转义) + codec::surrogate_pair/escape_roundtrip` | 通过 |
+| tool-calling | 执行前恢复并校验参数 | 手机号字段需要真实值 | `ldm-itest e2e::registered_credential...(执行器收到真实号码); e2e::number_literal...` | 通过 |
+| tool-calling | 执行前恢复并校验参数 | 数值类型字段包含占位符 | `ldm-itest e2e::number_literal_argument_restored_as_number` | 通过 |
+| tool-calling | 执行前恢复并校验参数 | 非白名单自由文本包含秘密占位符 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied; mutation::mutation_skipping_field_whitelist` | 通过 |
+| tool-calling | 下行结构化内容安全透传 | 原值包含引号或换行 | `ldm-codec json_span::escape_roundtrip_quotes_backslash; mutation::mutation_disabling_json_escape_breaks_wire` | 通过 |
+| tool-calling | 下行结构化内容安全透传 | 签名与思考块经过代理 | `ldm-itest e2e_gap::opaque_and_unknown_stream_fields_pass_through_byte_identical` | 通过 |
+| tool-calling | 工具结果再次进入模型前脱敏 | 工具返回客户资料 | `ldm-itest e2e::mock_mcp_tools_call_control_fields_untouched(结果再脱敏断言)` | 通过 |
+| tool-calling | 工具结果再次进入模型前脱敏 | 下一轮模型引用工具结果中的占位符 | `同上(re_tok contains phone: 跨轮同 token)` | 通过 |
+| tool-calling | 工具执行原子失败语义 | 并行调用中一项校验失败 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied(拒绝项不执行、其余轮次继续、不伪装成功)` | 通过 |
+
+## 汇总
+
+- 通过: 65
+- 通过(治理声明): 5
+- N/A-首发范围: 1
+- 通过(结构性): 1
+- 阻塞-非首发范围: 2
+- 总计: 74

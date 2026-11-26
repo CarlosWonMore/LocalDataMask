@@ -1,0 +1,57 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  OpenSpec is the only source of truth for behavior, scope, and acceptance.
+  Superpowers provides implementation discipline only; it must not create a competing specification or plan hierarchy.
+  Project-level Superpowers skills live in .workbuddy/skills and require a fresh WorkBuddy session for discovery.
+
+rules:
+  proposal:
+    - State the approved scope, non-goals, security boundaries, and rollback approach.
+  specs:
+    - Every behavior change SHALL include observable acceptance scenarios and relevant failure-closed negative scenarios.
+  design:
+    - Map implementation components and verification seams back to the capability specifications.
+  tasks:
+    - Map every implementation task to its Requirement and Scenario before coding.
+    - For every feature, bugfix, refactor, or behavior change, record RED evidence before production code, GREEN evidence after minimal implementation, and REFACTOR verification with the full relevant suite.
+    - A test that passes immediately is not RED evidence; existing implementation cannot retroactively claim test-first completion.
+    - Security protections SHALL include mutation or negative-control evidence proving the tests fail when the protection is removed.
+
+operations:
+  apply:
+    guidance:
+      - Load the project using-superpowers skill first; then use brainstorming only for unapproved design work, systematic-debugging for defects, and test-driven-development for implementation.
+      - Keep all implementation planning subordinate to the active change tasks.md; do not create a parallel spec, plan, or acceptance source.
+      - Preserve RED/GREEN/REFACTOR commands, exit codes, and concise results in the change verification evidence.
+      - Do not weaken specifications or tests to make implementation pass; stop and escalate any required contract change.
+      - Git commits, branches, and worktrees require the user's chosen Git workflow and shall never be created silently by an implementation agent.
+  archive:
+    guidance:
+      - Archive only after OpenSpec strict validation, the complete test suite, security negative controls, and independent project-owner acceptance all pass.
+      - Implementation-side completion claims alone are not acceptance evidence.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

@@ -1,0 +1,21 @@
+[package]
+name = "ldm-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ldm-core.workspace = true
+ldm-detector.workspace = true
+ldm-store.workspace = true
+ldm-codec.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[[bin]]
+name = "localdatamask-proxy"
+path = "src/bin/proxy.rs"
+
+[dev-dependencies]

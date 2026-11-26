@@ -1,0 +1,372 @@
+[
+ {
+  "capability": "cache-reuse",
+  "requirement": "Content block 内容身份",
+  "scenario": "相同文本位于不同角色"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "Content block 内容身份",
+  "scenario": "相同内容位于不同隔离域"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "精确匹配后复用已脱敏字节",
+  "scenario": "未变化的历史块"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "精确匹配后复用已脱敏字节",
+  "scenario": "原始 JSON 使用不同转义"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "内容变化必须重新检测",
+  "scenario": "历史块前部插入文本"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "内容变化必须重新检测",
+  "scenario": "客户端删除中间历史块"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "每次发送完整请求",
+  "scenario": "历史中间发生编辑"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "检测器升级的分级处理",
+  "scenario": "常规模型版本升级"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "检测器升级的分级处理",
+  "scenario": "安全修复升级"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "检测器升级的分级处理",
+  "scenario": "管理员显式重扫"
+ },
+ {
+  "capability": "cache-reuse",
+  "requirement": "无跨请求状态时不得伪称复用",
+  "scenario": "无标头连续请求"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "传输鉴权与文本脱敏隔离",
+  "scenario": "代理转发需要上游 API Key"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "传输鉴权与文本脱敏隔离",
+  "scenario": "请求体包含与鉴权头相同的文本"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "模型侧使用凭据引用",
+  "scenario": "工具需要已配置凭据"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "模型侧使用凭据引用",
+  "scenario": "未注册秘密出现在模型绑定文本"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "模型侧使用凭据引用",
+  "scenario": "凭据发生轮换"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "按目标和权限解析引用",
+  "scenario": "允许的工具使用允许的引用"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "按目标和权限解析引用",
+  "scenario": "工具或字段不在白名单"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "按目标和权限解析引用",
+  "scenario": "模型伪造未知引用"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "禁止向普通输出恢复秘密",
+  "scenario": "模型要求在答复中显示 API Key"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "禁止向普通输出恢复秘密",
+  "scenario": "恶意工具请求额外秘密字段"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "禁止未校验的令牌透传",
+  "scenario": "MCP 客户端令牌用于第三方 API"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "执行失败不得泄露秘密",
+  "scenario": "下游返回认证失败"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开仓库仅允许审定的合成数据",
+  "scenario": "新增公开合成样本"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开仓库仅允许审定的合成数据",
+  "scenario": "真实文档经过可逆脱敏"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "真实语料与金标准私有存放",
+  "scenario": "标注人员处理真实语料"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "真实语料与金标准私有存放",
+  "scenario": "发布评测结果"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "第三方数据集合规闸门",
+  "scenario": "尚未评估 FedPII"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "第三方数据集合规闸门",
+  "scenario": "第三方数据审查未通过"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测单元与覆盖分布明确",
+  "scenario": "建立首发业务金标准"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测单元与覆盖分布明确",
+  "scenario": "强格式项验收"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "合成 CI 与业务验收分离",
+  "scenario": "合成集取得满分"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "合成 CI 与业务验收分离",
+  "scenario": "评估 L3 中文能力"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "数据版本与调测隔离",
+  "scenario": "修改规则以修复漏检"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "固定配置下的确定性脱敏",
+  "scenario": "相同输入重复脱敏"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "固定配置下的确定性脱敏",
+  "scenario": "配置版本不同"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "脱敏幂等与占位符保护",
+  "scenario": "已脱敏文本再次进入内核"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "脱敏幂等与占位符保护",
+  "scenario": "占位符与普通敏感值相邻"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "值派生占位符与映射唯一性",
+  "scenario": "同值同类型重复出现"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "值派生占位符与映射唯一性",
+  "scenario": "后缀碰撞"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "值派生占位符与映射唯一性",
+  "scenario": "不同类型包含相同文本"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "普通敏感值的往返回填",
+  "scenario": "普通文本完整往返"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "普通敏感值的往返回填",
+  "scenario": "占位符跨越两个片段"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "映射缺失与失败关闭",
+  "scenario": "vault 中不存在 token"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "映射缺失与失败关闭",
+  "scenario": "回填中途发生错误"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "未修改内容与审计脱敏",
+  "scenario": "无实体命中"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "未修改内容与审计脱敏",
+  "scenario": "发生脱敏或回填错误"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "三类作用域相互独立",
+  "scenario": "无标头请求连续执行两轮"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "三类作用域相互独立",
+  "scenario": "当前请求需要回填"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "可信会话标头复合键",
+  "scenario": "相同标头值来自不同租户"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "可信会话标头复合键",
+  "scenario": "同一客户端更换 API Key"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "无标头禁止启发式共享",
+  "scenario": "两个会话具有相同首条提示和模型"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "无标头禁止启发式共享",
+  "scenario": "两个请求复用同一连接"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "会话键错误不得扩大为明文串台",
+  "scenario": "会话状态存在但当前内容不匹配"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "会话键错误不得扩大为明文串台",
+  "scenario": "哈希校验通过但 vault 目标不受信任"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "客户端压缩只失效前缀状态",
+  "scenario": "收到压缩后首个主请求"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "客户端压缩只失效前缀状态",
+  "scenario": "标头来源不受信任或未启用"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "跨接入形态的作用域兼容",
+  "scenario": "Hook 与代理共享本地信任域"
+ },
+ {
+  "capability": "session-isolation",
+  "requirement": "跨接入形态的作用域兼容",
+  "scenario": "Hook 与代理作用域不兼容"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具控制字段保持原义",
+  "scenario": "OpenAI 工具调用"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具控制字段保持原义",
+  "scenario": "MCP 工具调用"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具定义默认不进入普通脱敏",
+  "scenario": "普通工具定义随请求发送"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具定义默认不进入普通脱敏",
+  "scenario": "工具定义包含真实 API Key"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "流式参数按调用独立累积",
+  "scenario": "占位符被拆到多个 chunk"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "流式参数按调用独立累积",
+  "scenario": "并行工具调用交错到达"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "流式参数按调用独立累积",
+  "scenario": "JSON 在字符串或转义中间切断"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "执行前恢复并校验参数",
+  "scenario": "手机号字段需要真实值"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "执行前恢复并校验参数",
+  "scenario": "数值类型字段包含占位符"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "执行前恢复并校验参数",
+  "scenario": "非白名单自由文本包含秘密占位符"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "下行结构化内容安全透传",
+  "scenario": "原值包含引号或换行"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "下行结构化内容安全透传",
+  "scenario": "签名与思考块经过代理"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具结果再次进入模型前脱敏",
+  "scenario": "工具返回客户资料"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具结果再次进入模型前脱敏",
+  "scenario": "下一轮模型引用工具结果中的占位符"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具执行原子失败语义",
+  "scenario": "并行调用中一项校验失败"
+ }
+]

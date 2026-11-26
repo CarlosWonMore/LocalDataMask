@@ -1,0 +1,25 @@
+[package]
+name = "ldm-itest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+ldm-core.workspace = true
+ldm-proxy.workspace = true
+ldm-detector.workspace = true
+ldm-store.workspace = true
+ldm-codec.workspace = true
+mock-llm.workspace = true
+mock-tools.workspace = true
+mock-mcp.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+ldm-fixtures.workspace = true

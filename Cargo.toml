@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/detector-rules",
+    "crates/store-memory",
+    "crates/codec-openai",
+    "crates/proxy",
+    "crates/cli",
+    "crates/itest",
+    "mocks/mock-llm",
+    "mocks/mock-tools",
+    "mocks/mock-mcp",
+    "tools/fixtures",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+ldm-core = { path = "crates/core" }
+ldm-detector = { path = "crates/detector-rules" }
+ldm-store = { path = "crates/store-memory" }
+ldm-codec = { path = "crates/codec-openai" }
+ldm-proxy = { path = "crates/proxy" }
+mock-llm = { path = "mocks/mock-llm" }
+mock-tools = { path = "mocks/mock-tools" }
+mock-mcp = { path = "mocks/mock-mcp" }
+ldm-fixtures = { path = "tools/fixtures" }
+
+sha2 = "0.10"
+hmac = "0.12"
+zeroize = { version = "1", features = ["alloc"] }
+serde_json = "1"
+
+[profile.dev]
+debug = 1

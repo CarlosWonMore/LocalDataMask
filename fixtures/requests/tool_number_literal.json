@@ -1,0 +1,44 @@
+{
+  "model": "syn-mini",
+  "messages": [
+    { "role": "user", "content": "给客户打款" },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "call_h1",
+          "type": "function",
+          "function": {
+            "name": "crm.push",
+            "arguments": "{\"receiver_phone\": 13800000001, \"amount\": 50}"
+          }
+        }
+      ]
+    },
+    { "role": "tool", "tool_call_id": "call_h1", "content": "{\"ok\":true,\"ticket\":\"T20261126\"}" }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "crm.push",
+        "description": "合成示例：向客户推送打款",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "receiver_phone": { "type": ["integer", "string"] },
+            "amount": { "type": "number" },
+            "headers": {
+              "type": "object",
+              "properties": { "authorization": { "type": "string" } },
+              "required": ["authorization"]
+            },
+            "note": { "type": "string" }
+          },
+          "required": ["receiver_phone"]
+        }
+      }
+    }
+  ]
+}

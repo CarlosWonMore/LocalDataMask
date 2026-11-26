@@ -1,0 +1,6 @@
+{
+  "model": "syn-mini",
+  "messages": [
+    { "role": "user", "content": "备注：\"联系 老李\\n电话 +86-138-0013-8000\" 即可，反斜杠样例 C:\\temp。" }
+  ]
+}

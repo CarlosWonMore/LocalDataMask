@@ -1,0 +1,23 @@
+[package]
+name = "ldm-fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "fxgen"
+path = "src/bin/fxgen.rs"
+
+[dependencies]
+ldm-core.workspace = true
+ldm-detector.workspace = true
+serde_json.workspace = true
+
+[[test]]
+name = "provenance"
+path = "tests/provenance.rs"

@@ -1,0 +1,7 @@
+{
+  "model": "syn-mini",
+  "messages": [
+    { "role": "system", "content": "你是一个客服助手。" },
+    { "role": "user", "content": "客户张三，电话13800138000，身份证990101190101100109，邮箱 zhang.san@example.com，帮忙查一下进度。" }
+  ]
+}

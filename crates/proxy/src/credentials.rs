@@ -1,0 +1,336 @@
+//! 进程内凭据注册表与执行目标权限（credential-execution 全规格 / tasks 5.1-5.3）。
+//!
+//! - `CredentialRegistry`：预先由受保护配置写入 `credential_ref → secret + tenant + audience
+//!   + allowed_tools + allowed_fields + target_service`；真实秘密只在单次执行局部出现。
+//! - `ExecutionAdapter` trait：代理在工具执行前调用，按工具/字段/目标/受众解析；
+//!   未授权一律 `credential_policy_denied`，绝不回退默认高权限凭据。
+//! - 普通文本恢复与凭据解析权限分离（普通 PII 可回填进文本；凭据引用仅执行器可见）。
+
+use std::collections::HashMap;
+
+use ldm_core::error::MaskError;
+use ldm_core::model::EntityClass;
+use zeroize::Zeroizing;
+
+/// 一条受控执行凭据。ref_label 是给模型的引用标识（非秘密）。
+#[derive(Debug, Clone)]
+pub struct Credential {
+    pub ref_label: String,
+    pub tenant: String,
+    pub audience: String,
+    secret: Zeroizing<Vec<u8>>,
+    /// 允许调用该凭据的工具集合
+    pub allowed_tools: Vec<String>,
+    /// 允许注入的字段路径（如 "headers.authorization"）
+    pub allowed_fields: Vec<String>,
+    /// 目标服务标识（禁止跨目标透传）
+    pub target_service: String,
+    /// 轮换代数：轮换后旧秘密立即失效，引用标签保持稳定（task 5.1/5.2）
+    pub generation: u64,
+}
+
+/// 受控密钥槽：模型可引用的公开句柄（无鉴权能力）。
+#[derive(Debug, Clone)]
+pub struct CredentialRef {
+    pub label: String,
+    pub tenant: String,
+    pub audience: String,
+}
+
+/// by_label：引用标签 → 凭据（引擎 REF 占位符解析出 label 后按此取用）。
+#[derive(Default)]
+pub struct CredentialRegistry {
+    by_label: HashMap<String, Credential>,
+}
+
+impl CredentialRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 受保护配置注册（返回供模型使用的引用句柄）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn register(
+        &mut self,
+        ref_label: impl Into<String>,
+        tenant: impl Into<String>,
+        audience: impl Into<String>,
+        secret: impl AsRef<[u8]>,
+        allowed_tools: Vec<String>,
+        allowed_fields: Vec<String>,
+        target_service: impl Into<String>,
+    ) -> CredentialRef {
+        let ref_label = ref_label.into();
+        let tenant = tenant.into();
+        let audience = audience.into();
+        let cr = Credential {
+            ref_label: ref_label.clone(),
+            tenant: tenant.clone(),
+            audience: audience.clone(),
+            secret: Zeroizing::new(secret.as_ref().to_vec()),
+            allowed_tools,
+            allowed_fields,
+            target_service: target_service.into(),
+            generation: 0,
+        };
+        let out = CredentialRef {
+            label: ref_label.clone(),
+            tenant,
+            audience,
+        };
+        self.by_label.insert(ref_label, cr);
+        out
+    }
+
+    pub fn get(&self, ref_label: &str) -> Option<&Credential> {
+        self.by_label.get(ref_label)
+    }
+
+    /// 按秘密原文反查引用标签（脱敏分流用：已注册 -> REF）。
+    pub fn find_label_for_secret(&self, secret: &[u8]) -> Option<String> {
+        self.by_label
+            .iter()
+            .find(|(_, c)| c.secret.as_slice() == secret)
+            .map(|(k, _)| k.clone())
+    }
+
+    /// 轮换：保持 ref_label 不变，替换秘密并递增 generation（旧值清零）。
+    pub fn rotate(
+        &mut self,
+        ref_label: &str,
+        new_secret: impl AsRef<[u8]>,
+    ) -> Result<u64, MaskError> {
+        let c = self
+            .by_label
+            .get_mut(ref_label)
+            .ok_or(MaskError::CredentialPolicyDenied {
+                reason: "rotate-unknown-ref",
+            })?;
+        c.secret = Zeroizing::new(new_secret.as_ref().to_vec());
+        c.generation += 1;
+        Ok(c.generation)
+    }
+
+    /// 该秘密文本是否已注册（脱敏分流：已注册 → REF 占位符，未注册 → 阻断）。
+    pub fn is_registered_secret(&self, raw_secret: &[u8]) -> bool {
+        self.by_label
+            .values()
+            .any(|c| c.secret.as_slice() == raw_secret)
+    }
+}
+
+impl Credential {
+    /// 受控取用：仅执行路径调用；返回的秘密只在该次执行局部存活。
+    pub fn secret_view(&self) -> Vec<u8> {
+        self.secret.as_slice().to_vec()
+    }
+}
+
+/// 执行目标上下文：由可信执行器在解析引用时校验。
+pub struct ExecContext<'a> {
+    pub tool: &'a str,
+    pub field_path: &'a str,
+    pub tenant: &'a str,
+    /// 目标服务（若已知）
+    pub target_service: Option<&'a str>,
+    /// 是否为鉴权字段（凭据仅允许注入鉴权字段，普通文本字段一律拒绝）
+    pub is_auth_field: bool,
+}
+
+/// 执行端口：代理把工具调用参数交给已注册执行适配器，由其解析凭据。
+/// 返回的注入值仅在实现方栈内的局部存活。
+pub trait ExecutionAdapter {
+    /// 凭据注册表访问（用于把 ref_label 解析为秘密）。
+    fn registry(&self) -> &CredentialRegistry;
+
+    /// 校验并取用凭据。任何维度不符都返回 Err，绝不回退默认凭据。
+    fn resolve_secret(&self, ref_label: &str, ctx: &ExecContext<'_>) -> Result<Vec<u8>, MaskError> {
+        let c = self
+            .registry()
+            .get(ref_label)
+            .ok_or(MaskError::CredentialPolicyDenied {
+                reason: "unknown-ref",
+            })?;
+        // 租户一致
+        if c.tenant != ctx.tenant {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "cross-tenant",
+            });
+        }
+        // 工具白名单
+        if !c.allowed_tools.iter().any(|t| t == ctx.tool) {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "tool-not-allowed",
+            });
+        }
+        // 字段白名单 + 仅鉴权字段
+        if !ctx.is_auth_field || !c.allowed_fields.iter().any(|f| f == ctx.field_path) {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "field-not-auth-slot",
+            });
+        }
+        // 目标一致（禁止跨服务透传令牌）
+        if let Some(target) = ctx.target_service {
+            if target != c.target_service {
+                return Err(MaskError::CredentialPolicyDenied {
+                    reason: "audience-mismatch",
+                });
+            }
+        }
+        Ok(c.secret.as_slice().to_vec())
+    }
+}
+
+/// 判断一个已解析文本是否属于某 EntityClass（供普通/凭据恢复分离）。
+pub fn class_allows_text_restore(class: EntityClass) -> bool {
+    matches!(class, EntityClass::Pii | EntityClass::CredentialRef)
+}
+
+/// 把 CredentialRegistry 适配为 store 层的 CredentialHook。
+pub struct RegistryHook<'a>(pub &'a CredentialRegistry);
+
+impl ldm_store::engine::CredentialHook for RegistryHook<'_> {
+    fn lookup_registered(&self, raw_secret: &[u8]) -> Option<String> {
+        self.0.find_label_for_secret(raw_secret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Adapter(CredentialRegistry);
+    impl ExecutionAdapter for Adapter {
+        fn registry(&self) -> &CredentialRegistry {
+            &self.0
+        }
+    }
+
+    fn reg() -> CredentialRegistry {
+        let mut r = CredentialRegistry::new();
+        r.register(
+            "cred/stripe-main",
+            "t1",
+            "stripe",
+            b"sk-live-secret-9999",
+            vec!["charge.create".into()],
+            vec!["headers.authorization".into()],
+            "stripe",
+        );
+        r
+    }
+
+    #[test]
+    fn allowed_path_succeeds_and_otherwise_denied() {
+        let a = Adapter(reg());
+        let ok = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert_eq!(ok.unwrap(), b"sk-live-secret-9999");
+
+        // 工具不在白名单
+        let e1 = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "other.tool",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert!(matches!(e1, Err(MaskError::CredentialPolicyDenied { .. })));
+
+        // 字段是普通文本（非鉴权）
+        let e2 = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "body.note",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: false,
+            },
+        );
+        assert!(matches!(e2, Err(MaskError::CredentialPolicyDenied { .. })));
+
+        // 跨租户
+        let e3 = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "tX",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert!(matches!(
+            e3,
+            Err(MaskError::CredentialPolicyDenied {
+                reason: "cross-tenant"
+            })
+        ));
+    }
+
+    #[test]
+    fn audience_mismatch_denies_transitive_forward() {
+        let a = Adapter(reg());
+        let e = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("paypal"),
+                is_auth_field: true,
+            },
+        );
+        assert!(matches!(
+            e,
+            Err(MaskError::CredentialPolicyDenied {
+                reason: "audience-mismatch"
+            })
+        ));
+    }
+
+    #[test]
+    fn rotation_keeps_ref_but_changes_secret() {
+        let mut r = reg();
+        let old = r.get("cred/stripe-main").unwrap().generation;
+        let gen = r.rotate("cred/stripe-main", b"sk-rotated-0000000").unwrap();
+        assert_eq!(gen, old + 1);
+        assert!(r.is_registered_secret(b"sk-rotated-0000000"));
+        assert!(!r.is_registered_secret(b"sk-live-secret-9999"));
+        // 模型侧标签保持：ref 仍可查询
+        assert!(r.get("cred/stripe-main").is_some());
+    }
+
+    #[test]
+    fn unknown_ref_denied() {
+        let a = Adapter(reg());
+        let e = a.resolve_secret(
+            "cred/fake",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert!(matches!(
+            e,
+            Err(MaskError::CredentialPolicyDenied {
+                reason: "unknown-ref"
+            })
+        ));
+    }
+}

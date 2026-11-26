@@ -1,0 +1,47 @@
+{
+  "schema": "ldm-fixtures/1",
+  "version": 1,
+  "generator": {
+    "tool": "manual synthesis + tools/calc_vectors.py (GB11643 校验位 / Luhn 离线计算)",
+    "seed": "synthetic-ns-v1",
+    "created": "2026-11-26",
+    "note": "全部命中合成约定，无任何真实业务语料；FedPII 未引入（受阻项）"
+  },
+  "review": {
+    "ratio": "100%",
+    "method": "逐条登记 + tools/fixtures provenance 测试自动复核（检测比对账本）",
+    "status": "reviewed-synthetic-only",
+    "date": "2026-11-26"
+  },
+  "conventions": {
+    "phone": "11 位、以 13800 开头（合成号段惯例），检测兼容 1[3-9] 首位",
+    "idcard": "区划固定 990101（保留区划）+ 生日 1900-2026 + GB11643 合法校验位",
+    "bankcard": "BIN 9999 前缀（未分配段）+ Luhn 合法",
+    "email": "域名使用 example.com / example.org（RFC 2606 保留域）",
+    "name": "通用示例人名（张三/老李）；L0 不检测，登记供金标准引用",
+    "credential": "sk-syn- 前缀、AKIA+SYNTHETIC 后缀、ghp_+字母表样例、JWT payload 含 synthetic-user、PEM 仅标记行"
+  },
+  "files": [
+    { "path": "fixtures/requests/basic_pii.json", "purpose": "中文混合 PII 基本请求（masking-core / session / e2e）" },
+    { "path": "fixtures/requests/escaped_text.json", "purpose": "JSON 转义（引号/反斜杠/换行）与分组手机号（codec 3.1）" },
+    { "path": "fixtures/requests/tool_number_literal.json", "purpose": "assistant 历史 tool_calls 数字字面量 + tools schema 定义（tool-calling 5.4）" },
+    { "path": "fixtures/requests/credential_unregistered.json", "purpose": "未注册高置信度凭据 -> 阻断（credential-execution）" },
+    { "path": "fixtures/requests/credential_registered.json", "purpose": "已注册凭据 -> REF 占位符（credential-execution 5.2）" }
+  ],
+  "secrets": [
+    { "value": "13800138000", "type": "phone", "files": ["fixtures/requests/basic_pii.json", "fixtures/requests/escaped_text.json"] },
+    { "value": "13800000001", "type": "phone", "files": ["fixtures/requests/tool_number_literal.json", "fixtures/requests/credential_registered.json"] },
+    { "value": "990101190101100109", "type": "idcard", "files": ["fixtures/requests/basic_pii.json"] },
+    { "value": "9999000000000004", "type": "bankcard", "files": [] },
+    { "value": "zhang.san@example.com", "type": "email", "files": ["fixtures/requests/basic_pii.json"] },
+    { "value": "张三", "type": "name", "files": ["fixtures/requests/basic_pii.json"] },
+    { "value": "老李", "type": "name", "files": ["fixtures/requests/escaped_text.json"] },
+    { "value": "sk-syn-abcdefghij1234567890", "type": "credential", "files": ["fixtures/requests/credential_unregistered.json"] },
+    { "value": "sk-syn-real-key-9f8e7d6c", "type": "credential", "files": ["fixtures/requests/credential_registered.json"] }
+  ],
+  "negative_examples": [
+    { "value": "990101190101100100", "expect": "idcard 校验位不符 -> 不检出", "type": "invalid-checkdigit" },
+    { "value": "9999000000000000", "expect": "Luhn 不符 -> 不检出", "type": "invalid-luhn" },
+    { "value": "1380013800012", "expect": "13 位长数字串 -> 不作手机号", "type": "longer-digit-run" }
+  ]
+}
