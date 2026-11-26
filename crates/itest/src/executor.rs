@@ -150,6 +150,65 @@ fn proxy_executor_requires_declared_schema_fail_closed() {
 }
 
 #[test]
+fn restored_args_must_pass_declared_schema() {
+    // 8.5 姊妹用例：请求声明了该工具 Schema，但恢复后的参数类型不符 ->
+    // 宁可拒绝执行也不把不合规参数交给工具。
+    let h = Harness::with_proxy_execution();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read("../../fixtures/requests/basic_pii.json").unwrap())
+            .unwrap();
+    // 只覆盖 tools：receiver_phone 严格要求 number（宽松的 ["integer","string"] 不会触发）。
+    value["tools"] = serde_json::json!([{
+        "type": "function",
+        "function": {"name": "crm.push", "parameters": {
+            "type": "object",
+            "properties": {"receiver_phone": {"type": "number"}},
+            "required": ["receiver_phone"]
+        }}
+    }]);
+    let body = serde_json::to_vec(&value).unwrap();
+    let ctx = h.open_ctx("c-schema-type", &[], "schema-type-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let phone_token = tokens(&masked)
+        .into_iter()
+        .find(|t| t.contains("PHONE"))
+        .unwrap();
+    // 参数是 JSON 字符串形态的占位符：恢复后仍是字符串，而 Schema 要求 number。
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "schema-type-call".into(),
+            "crm.push".into(),
+            format!(r#"{{"receiver_phone":"{phone_token}"}}"#),
+        )],
+    )));
+    h.push_script(Script::Json(MockLlm::text_response("syn-mini", "已拒绝")));
+    h.chat(&ctx, &body, false).unwrap();
+    assert!(
+        h.tool_executions().is_empty(),
+        "恢复后类型不符时必须拒绝执行，零副作用"
+    );
+    // 错误必须以机器可分类的形态写回对话（Schema 校验失败分类为
+    // schema_validation_failed；invalid_tool_json 只覆盖缺 Schema/JSON 非法）。
+    let up = h.upstream_requests();
+    let last = String::from_utf8_lossy(&up[up.len() - 1].body).into_owned();
+    assert!(
+        last.contains("schema_validation_failed"),
+        "类型不符应给出可分类错误: {last}"
+    );
+    assert!(!last.contains(PHONE_A), "错误内容不得回显原值: {last}");
+}
+
+#[test]
 fn client_executor_mode_auth_slot_gets_ref_label_not_secret() {
     // 客户端执行：AuthSlot 字段的 REF 占位符只能被替换成引用标签，
     // 秘密真实值必须留在代理进程内（tools.rs RestoreMode::Client 分支）。
