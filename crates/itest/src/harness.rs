@@ -65,6 +65,21 @@ impl Harness {
         Self::build(cfg)
     }
 
+    /// 代理受控执行器模式（tasks 8.1/8.2 唯一执行者）。
+    ///
+    /// 默认是客户端执行：代理只恢复参数并下发，绝不本地执行。需要代理执行的测试
+    /// 必须显式选择本模式，**并且**请求里声明该工具的 Schema（8.5 失败关闭）。
+    pub fn with_proxy_execution() -> Self {
+        Self::with_config(|cfg| cfg.executor = ldm_proxy::pipeline::ToolExecutor::Proxy)
+    }
+
+    /// 可信标头 + 代理执行器。
+    pub fn with_trusted_session_header_and_proxy() -> Self {
+        let h = Self::with_trusted_session_header();
+        h.engine.borrow_mut().cfg.executor = ldm_proxy::pipeline::ToolExecutor::Proxy;
+        h
+    }
+
     /// 带可信 x-session-id 标头的常规配置。
     pub fn with_trusted_session_header() -> Self {
         Self::with_config(|cfg| {
@@ -156,6 +171,39 @@ impl Harness {
     pub fn with_runtime(mut self, rt: mock_tools::MockToolRuntime) -> Self {
         self.runtime = RefCell::new(RuntimeBridge::tools(rt));
         self
+    }
+
+    /// 给请求体补上标准合成工具的 Schema（代理执行的前提，见 tasks 8.5）。
+    /// 只追加 tools 字段，不改动既有 messages 字节。
+    pub fn with_declared_tools(body: &[u8]) -> Vec<u8> {
+        let mut v: serde_json::Value = match serde_json::from_slice(body) {
+            Ok(v) => v,
+            Err(_) => return body.to_vec(),
+        };
+        let phone = serde_json::json!({"type": ["integer", "string"]});
+        let tools = serde_json::json!([
+            {"type": "function", "function": {"name": "crm.push", "parameters": {
+                "type": "object",
+                "properties": {
+                    "receiver_phone": phone,
+                    "amount": {"type": "number"},
+                    "headers": {"type": "object"},
+                    "note": {"type": "string"}
+                }
+            }}},
+            {"type": "function", "function": {"name": "crm.lookup", "parameters": {
+                "type": "object",
+                "properties": {
+                    "customer_id": {"type": "string"},
+                    "phone": {"type": "string"}
+                }
+            }}},
+            {"type": "function", "function": {"name": "crm.stats", "parameters": {
+                "type": "object"
+            }}}
+        ]);
+        v["tools"] = tools;
+        serde_json::to_vec(&v).unwrap_or_else(|_| body.to_vec())
     }
 
     pub fn push_script(&self, s: Script) {

@@ -493,8 +493,12 @@ fn unregistered_credential_blocks_request() {
 fn registered_credential_text_to_ref_and_executor_resolves() {
     // 5.2/5.3：用户粘贴已注册 Key -> REF 占位符；工具鉴权字段经注册表换真值；
     // 上游与模型文本永不见真值。
-    let h = Harness::new();
-    let body = std::fs::read("../../fixtures/requests/credential_registered.json").unwrap();
+    // 唯一执行者：本用例断言代理受控执行器拿到真实值，故显式选择代理执行，
+    // 并声明工具 Schema（8.5：缺 Schema 的调用代理不得执行）。
+    let h = Harness::with_proxy_execution();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/credential_registered.json").unwrap(),
+    );
     let ctx = h.open_ctx("c-ref", &[], "u-ref-1");
     let sink = ldm_core::audit::VecAuditSink::new();
     let masked = h
@@ -566,8 +570,11 @@ fn auth_header_channel_independent_of_body_detection() {
 
 #[test]
 fn unauthorized_tool_and_non_whitelisted_field_denied() {
-    let h = Harness::new();
-    let body = std::fs::read("../../fixtures/requests/basic_pii.json").unwrap();
+    // 代理受控执行器语义：本用例断言“拒绝后不得执行”，必须由代理执行分支验证。
+    let h = Harness::with_proxy_execution();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
     let ctx = h.open_ctx("c-pol", &[], "u-pol-1");
     let sink = ldm_core::audit::VecAuditSink::new();
     let _masked = h
@@ -595,7 +602,7 @@ fn unauthorized_tool_and_non_whitelisted_field_denied() {
     assert!(h.tool_executions().is_empty(), "未注册工具不得执行");
 
     // 2) 非白名单字段（note=Forbidden）含占位符 -> 拒绝执行
-    let h2 = Harness::new();
+    let h2 = Harness::with_proxy_execution();
     let ctx2 = h2.open_ctx("c-pol2", &[], "u-pol-2");
     let sink2 = ldm_core::audit::VecAuditSink::new();
     let m2 = h2
@@ -633,7 +640,8 @@ fn unauthorized_tool_and_non_whitelisted_field_denied() {
 #[test]
 fn number_literal_argument_restored_as_number() {
     // tool-calling 5.4：Schema 数值字段被字符串化占位 -> 恢复原类型
-    let h = Harness::new();
+    // 代理受控执行器语义：本 fixture 自带 tools 声明，故显式选择代理执行。
+    let h = Harness::with_proxy_execution();
     let body = std::fs::read("../../fixtures/requests/tool_number_literal.json").unwrap();
     let ctx = h.open_ctx("c-num", &[], "u-num-1");
     // 数值字面量场景：fixture 的 arguments 中 13800000001 是裸 JSON 数字
@@ -680,14 +688,17 @@ fn number_literal_argument_restored_as_number() {
 #[test]
 fn mock_mcp_tools_call_control_fields_untouched() {
     // 5.5：MCP tools/call -- id/method/params.name 不变、arguments 正确恢复、结果再脱敏
-    let h = Harness::new();
+    // 代理受控执行器语义（MCP 通道由执行器发起）。
+    let h = Harness::with_proxy_execution();
     let mcp = mock_mcp::MockMcp::new(mock_tools::MockToolRuntime::new().with_tool(
         "crm.lookup",
         mock_tools::ToolBehavior::Static(format!(r#"{{"phone":"{PHONE_A}"}}"#)),
     ));
     let mut h = h;
     h.use_mcp(mcp);
-    let body = std::fs::read("../../fixtures/requests/basic_pii.json").unwrap();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
     let ctx = h.open_ctx("c-mcp", &[], "u-mcp-1");
     let masked = h
         .engine
@@ -734,8 +745,11 @@ fn mock_mcp_tools_call_control_fields_untouched() {
 #[test]
 fn downstream_parallel_tool_calls_isolated_and_complete() {
     // SLS 工具参数交错 + 任意切分（3.4）：两个调用各自完整、无串参无提前执行
-    let h = Harness::new();
-    let body = std::fs::read("../../fixtures/requests/basic_pii.json").unwrap();
+    // 代理受控执行器语义：执行记录由代理侧断言，故显式选择代理执行并声明 Schema。
+    let h = Harness::with_proxy_execution();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
     let ctx = h.open_ctx("c-par", &[], "u-par-1");
     let masked = h
         .engine

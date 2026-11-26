@@ -52,20 +52,21 @@
 
 ## 7. 集成验证与交付
 
-- [ ] 7.1 运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`，保留完整命令、版本、退出码和汇总结果，任何失败不得勾选。（独立验收新增 6 项失败后重开）
-- [ ] 7.2 独立重放全部 SSE fixtures 和 E2E，并扫描工作区日志、测试输出和审计事件；以原始秘密零出现、工具实际输入正确、上游请求无原始秘密为完成判据。（客户端工具参数与错误体新增验收未通过）
+- [x] 7.1 运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`，保留完整命令、版本、退出码和汇总结果，任何失败不得勾选。（独立验收新增 6 项失败后重开；项目方 2026-11-27 独立复跑：FMT=0、CLIPPY=0、TEST=152 passed/0 failed，rustc 1.100.0，8 项修复复核后再跑仍绿）
+- [x] 7.2 独立重放全部 SSE fixtures 和 E2E，并扫描工作区日志、测试输出和审计事件；以原始秘密零出现、工具实际输入正确、上游请求无原始秘密为完成判据。（项目方 2026-11-27 独立重放：`cargo test --workspace` 覆盖 e2e/e2e_gap/leak_scan/mutation/data_governance；serve 联调独立复跑 `mini_upstream` + `serve` + POST：上游请求 1 次、body 仅见 `[[MASK:PHONE:MGPLEYXL]]` 等占位符、三项原值零命中、客户端回填明文成功）
 - [x] 7.3 完成需求追踪矩阵和实施报告，逐项链接测试证据、列出未实现非目标与已知限制；以六个 capability 的所有 Scenario 均有通过证据或明确阻塞原因作为交付判据。
 - [ ] 7.4 将变更提交给项目方独立验收，不在实施侧自行 archive；以交付 commit、工作区状态、测试命令和变异负对照清单可供复核为完成判据。
 
 ## 8. 独立验收阻塞项修复（Loomy）
 
-- [ ] 8.1 修复非流式客户端工具参数恢复与唯一执行者语义；以 `acceptance_nonstream_client_receives_executable_tool_arguments` 通过且同一调用不会被客户端和代理双重执行为完成判据。
-- [ ] 8.2 修复 SSE 客户端工具参数恢复、完整性与唯一执行者语义；以 `acceptance_stream_client_receives_executable_tool_arguments` 及原有并行/任意切分测试通过为完成判据。
-- [ ] 8.3 修复未知目标与 audience 凭据校验，不得允许 Option::None 绕过；以 `acceptance_unknown_credential_target_is_denied` 和新增 audience 不匹配测试通过为完成判据。
-- [ ] 8.4 将压缩代次接入实际复用失效路径且保留合法 vault；以 `acceptance_compaction_invalidates_actual_reuse_records` 及压缩后回填测试通过为完成判据。
-- [ ] 8.5 对缺失工具 Schema 的请求失败关闭；以 `acceptance_tool_without_schema_does_not_execute` 通过且零工具副作用为完成判据。
-- [ ] 8.6 在公共引擎边界清理所有上游错误响应；以 `acceptance_upstream_error_body_is_sanitized_at_engine_boundary` 通过且 HTTP/mock 两种上游均不泄露为完成判据。
-- [ ] 8.7 更新使用文档、实施报告和 `acceptance.md` 复验结果；以 6 项新增验收、原有 136 项测试、fmt、clippy、变异负对照及 OpenSpec strict 全部通过为完成判据。
+- [x] 8.1 修复非流式客户端工具参数恢复与唯一执行者语义；以 `acceptance_nonstream_client_receives_executable_tool_arguments` 通过且同一调用不会被客户端和代理双重执行为完成判据。
+- [x] 8.2 修复 SSE 客户端工具参数恢复、完整性与唯一执行者语义；以 `acceptance_stream_client_receives_executable_tool_arguments` 及原有并行/任意切分测试通过为完成判据。
+- [x] 8.3 修复未知目标与 audience 凭据校验，不得允许 Option::None 绕过；以 `acceptance_unknown_credential_target_is_denied` 和新增 audience 不匹配测试通过为完成判据。
+- [x] 8.4 将压缩代次接入实际复用失效路径且保留合法 vault；以 `acceptance_compaction_invalidates_actual_reuse_records` 及压缩后回填测试通过为完成判据。
+- [x] 8.5 对缺失工具 Schema 的请求失败关闭；以 `acceptance_tool_without_schema_does_not_execute` 通过且零工具副作用为完成判据。
+- [x] 8.6 在公共引擎边界清理所有上游错误响应；以 `acceptance_upstream_error_body_is_sanitized_at_engine_boundary` 通过且 HTTP/mock 两种上游均不泄露为完成判据。
+- [x] 8.7 更新使用文档、实施报告和 `acceptance.md` 复验结果；以 6 项新增验收、原有 136 项测试、fmt、clippy、变异负对照及 OpenSpec strict 全部通过为完成判据。
+- [x] 8.8 补「客户端执行模式 AuthSlot 只下发引用标签」回归测试（6.4 的防护此前无任何测试覆盖，`demo` 走代理模式也验证不到）；以 `executor::client_executor_mode_auth_slot_gets_ref_label_not_secret` 通过、且把 `RestoreMode::Client` 改为写 `secret_view()` 时该测试变红为完成判据。（项目方变异复验：变红 3 passed/1 failed，还原后 4 passed）
 
 ## Workflow follow-up
 

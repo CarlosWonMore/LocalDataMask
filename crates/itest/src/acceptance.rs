@@ -110,8 +110,18 @@ fn acceptance_stream_client_receives_executable_tool_arguments() {
         .find(|t| t.contains("PHONE"))
         .unwrap();
     let events = MockLlm::stream_tool_events(&[
-        (0, "accept-sse-call".into(), "crm.lookup".into(), r#"{"ph"#.into()),
-        (0, String::new(), String::new(), format!(r#"one":"{phone}"}}"#)),
+        (
+            0,
+            "accept-sse-call".into(),
+            "crm.lookup".into(),
+            r#"{"ph"#.into(),
+        ),
+        (
+            0,
+            String::new(),
+            String::new(),
+            format!(r#"one":"{phone}"}}"#),
+        ),
     ]);
     h.push_script(Script::Stream {
         events,

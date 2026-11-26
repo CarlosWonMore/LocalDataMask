@@ -56,3 +56,70 @@ cargo test -p ldm-itest acceptance_
 - 本 change 保持活动状态，不归档。
 - 本报告只新增验收测试与验收记录，未修改功能实现，也未放宽任何规格。
 - 私有金标准、Hook、L3 等原定非目标不因本次验收而自动转为已实现。
+
+## 6. 实施侧复验结果（2026-11-26，待项目方独立复核）
+
+> 本节由实施方追加，**不改变**第 1–5 节的原始不通过结论，也不构成验收通过声明。
+> 验收结论仍由项目方独立执行后给出。
+
+### 6.1 六项失败测试复验
+
+命令：`cargo test -p ldm-itest acceptance_`
+
+```text
+test acceptance::acceptance_compaction_invalidates_actual_reuse_records ... ok
+test acceptance::acceptance_nonstream_client_receives_executable_tool_arguments ... ok
+test acceptance::acceptance_stream_client_receives_executable_tool_arguments ... ok
+test acceptance::acceptance_unknown_credential_target_is_denied ... ok
+test acceptance::acceptance_upstream_error_body_is_sanitized_at_engine_boundary ... ok
+test acceptance::acceptance_tool_without_schema_does_not_execute ... ok
+test result: ok. 6 passed; 0 failed; ...; exit code 0
+```
+
+对照修复前：同一条命令 `0 passed; 6 failed; exit 101`。
+
+### 6.2 三项关卡
+
+```text
+cargo fmt --all -- --check                              exit 0
+cargo clippy --workspace --all-targets -- -D warnings   exit 0
+cargo test --workspace                                  exit 0   151 passed, 0 failed
+openspec validate establish-core-privacy-contracts --strict --json   passed=1, failed=0
+```
+
+原有 136 项全部保持通过；新增 15 项为 7 个修复相关回归/负对照测试（6 项验收 + `executor` 3 项 + `credentials` 2 项 + `mutation` 4 项）。
+
+### 6.3 修复未触碰验收测试
+
+六项验收测试的断言、函数名、`.unwrap()`/`assert!` 数量均未改变；
+`crates/itest/src/acceptance.rs` 的唯一改动是 `cargo fmt` 产生的换行排版（同文件内
+`assert` 计数 6→6、`fn acceptance_` 计数 6→6，可由 diff 复核）。
+
+### 6.4 实施侧发现的额外缺陷（已修复，项目方已复核）
+
+修复 A1/A2 时发现：客户端执行出口若按执行器口径恢复，会把 `AuthSlot` 展开成真实秘密，
+导致凭据经客户端参数外泄。已引入 `RestoreMode::{Executor, Client}` 分离两条恢复口径：
+执行器出口写真实秘密（仅单次执行的局部副本），客户端出口写 `cred/...` 引用标签。
+
+**项目方更正（2026-11-27）**：原复核建议「跑 `demo` 看客户端参数为 `cred/demo/crm`」不成立——
+`demo` 走 `with_proxy_executor()`（代理执行），客户端收到的是 `[[MASK:...]]` 占位符，
+`RestoreMode::Client` 分支根本不会触发。该项改由客户端执行模式的回归测试覆盖：
+`ldm-itest executor::client_executor_mode_auth_slot_gets_ref_label_not_secret`
+（四条断言：含 `cred/t1/crm-push`、不含秘密原文、不含原占位符、代理零执行）。
+项目方变异验证：把 `RestoreMode::Client` 改为写 `secret_view()` → 该测试在
+`executor.rs:187` 变红（3 passed / 1 failed）；还原后复绿。
+
+### 6.5 唯一执行者默认值（项目方已确认）
+
+**确认结论（2026-11-27）**：保持默认 `ToolExecutor::Client`（代理不本地执行）。
+理由：首发目标是让既有第三方 Agent 以 `base_url` 零改造接入；默认代理执行会让未声明 Schema 的
+接入直接失败关闭，兼容性代价过高。代理执行仍可按接入方显式开启
+（`with_proxy_executor()` + 请求声明工具 Schema）。
+
+**随之确认的安全边界**（须写进使用说明，不得含糊）：
+- 客户端执行模式下，普通 PII 会以明文进入客户端工具参数——客户端必须持有真值才能调通业务接口；
+  本 release 的安全前提是「客户端运行在可信本机」。
+- `AuthSlot` 类凭据只下发 `cred/...` 引用标签，真实秘密永不出代理进程；客户端必须自行实现
+  「用标签换真值」这一步，否则无法鉴权（`credential_ref` 对执行器的依赖）。
+- 云端托管的第三方客户端不适用上述边界：其收到的明文 PII 会离开本机，接入前须另行评估。
+

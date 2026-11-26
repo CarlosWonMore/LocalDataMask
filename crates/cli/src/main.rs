@@ -139,8 +139,9 @@ mod demo {
 
     pub fn run() {
         println!("== LocalDataMask 闭环演示（进程内 mock，无网络） ==");
+        // 演示“代理受控执行器”闭环（唯一执行者=代理）；请求内声明了工具 Schema。
         let engine = Engine::new(
-            PipelineConfig::routine("demo-tenant"),
+            PipelineConfig::routine("demo-tenant").with_proxy_executor(),
             KeyRing::new(b"demo-master"),
         );
         let mut engine = engine;
@@ -176,7 +177,11 @@ mod demo {
         );
         let llm = Rc::new(MockLlm::new(Vec::new()));
 
-        let body = String::from(r#"{"model":"syn-mini","messages":[{"role":"user","content":"客户电话13800000002，请用配置好的密钥 crm 推送提醒，凭据 sk-demo-secret-0123456789"}]}"#).into_bytes();
+        // 请求必须声明工具 Schema：代理执行分支缺 Schema 即失败关闭（tasks 8.5）。
+        let body = String::from(
+            r#"{"model":"syn-mini","messages":[{"role":"user","content":"客户电话13800000002，请用配置好的密钥 crm 推送提醒，凭据 sk-demo-secret-0123456789"}],"tools":[{"type":"function","function":{"name":"crm.push","parameters":{"type":"object","properties":{"receiver_phone":{"type":["integer","string"]},"headers":{"type":"object"}}}}}]}"#,
+        )
+        .into_bytes();
 
         // 第一轮：脱敏
         let ctx = engine.open_request("demo-client", &[], "demo-1".to_string());
@@ -274,6 +279,13 @@ mod demo {
             outcome.turns, outcome.executions
         );
         let execs = bridge_rt.0.borrow().executions().to_vec();
+        // 唯一执行者=代理：必须真的执行了一次，否则本次演示不成立（不得静默通过）。
+        assert_eq!(
+            execs.len(),
+            1,
+            "代理执行模式应恰好执行 1 次，实际 {} 次（检查 Schema 声明与工具策略）",
+            execs.len()
+        );
         for e in execs.iter() {
             println!("[3] 执行器收到真实参数: {}", e.args_json);
             assert!(

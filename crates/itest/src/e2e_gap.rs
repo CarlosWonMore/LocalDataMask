@@ -79,11 +79,14 @@ fn opaque_and_unknown_stream_fields_pass_through_byte_identical() {
 #[test]
 fn downstream_401_is_sanitized_and_no_retry() {
     // 5.x/credential §执行失败不得泄露秘密：下游 401 -> 清理后的错误进对话，不重试、不泄漏
-    let h = Harness::new();
+    // 代理受控执行器语义：需要代理执行才能触发下游 401。
+    let h = Harness::with_proxy_execution();
     let rt = mock_tools::MockToolRuntime::new()
         .with_tool("crm.push", mock_tools::ToolBehavior::Unauthorized);
     let h = h.with_runtime(rt);
-    let body = std::fs::read("../../fixtures/requests/basic_pii.json").unwrap();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
     let ctx = h.open_ctx("c-401", &[], "u-401");
     let sink = ldm_core::audit::VecAuditSink::new();
     let masked = h

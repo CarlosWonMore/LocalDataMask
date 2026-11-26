@@ -23,6 +23,10 @@ cargo clippy --workspace --all-targets -- -D warnings   CLIPPY=0
 cargo test --workspace                        TEST_EXIT=0   总计 136 项通过、0 失败
 ```
 
+> 8.x 修复后复跑（本节数字为最新）：`FMT=0`、`CLIPPY=0`、`cargo test --workspace` → **151 passed, 0 failed**。
+> 其中 `cargo test -p ldm-itest acceptance_` → 6 passed, 0 failed（即验收开出的 6 项全部转绿）。
+> `openspec validate establish-core-privacy-contracts --strict --json` → passed=1, failed=0。
+
 分 crate 计数：ldm-core 12+2（含零依赖审计）、ldm-detector 11、ldm-store 30、ldm-codec 8、
 ldm-proxy 10、ldm-fixtures 3、ldm-itest 46、mock-llm 8、mock-tools 2、mock-mcp 3。
 
@@ -52,6 +56,36 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 - **凭据边界**：未注册高置信度秘密→`unregistered_credential` 阻断（含审计）；已注册→REF（标签对派生，轮换不漂移，e2e 验证执行时取得轮转前/后新值且模型文本永不见真值）；普通文本 deny；audience/target 校验拒绝跨服务透传；401 清理且不重试。
 - **字节保持**：工具定义整段逐字节不变（fixtures 实测）；无命中请求原 buffer 逐字节相等；追加消息仅动插入点。
 - **serve 联调**：`localdatamask-proxy serve` + python mini 上游 + POST 实测——上游仅见 `[[MASK:PHONE:BC77ZUSF]]`，客户端收到回填明文（见 docs/usage.md §2）。
+- **口径更正（验收 §4.7）**：`chat` 闭环里的 mock 执行器成功 **不等于** 真实 Agent 工具调用可用。
+  真实可用性取决于：① 客户端是否为唯一执行者并正确消费下发参数；② 执行器是否实现 `credential_ref` 解析。
+  本 release 只证明协议语义与安全边界，不证明任何第三方 Agent/工具链的兼容性。
+
+## 4.1 独立验收阻塞项修复（tasks 8.1–8.7）
+
+项目方独立验收（`acceptance.md`）开出 6 项失败后，按 tasks 8.x 逐项修复。
+**未修改任何验收测试的断言，未放宽任何规格，未改变安全边界。**
+
+| 项 | 根因 | 修复 | 证据 |
+| --- | --- | --- | --- |
+| A1/A2 | 只恢复内部执行副本，客户端出口仍是 masked 参数；且代理与客户端都可能执行同一调用 | 引入 `ToolExecutor`（默认 `Client`）作为唯一执行者裁决；非流式与 SSE 出口按同一 `ClientArgsRestorer` 恢复参数 | `acceptance_nonstream_*`、`acceptance_stream_*`、`executor::client_executor_mode_never_executes_locally` |
+| A3 | `target_service=None` 时跳过目标比较；`audience` 字段从未参与判定 | 目标必填（`unknown-target`），目标与 `audience` 双重校验 | `credentials::unknown_exec_target_is_denied`、`credentials::audience_field_participates_in_decision`、`acceptance_unknown_credential_target_is_denied` |
+| A4 | 压缩只递增 `prefix_generation`，复用记录未绑定代次 | 记录携带 `prefix_generation`；`check` 代次不符即重检；`note_compaction` 实际调用 `invalidate_stale_generations` 移除旧记录（vault 保留） | `acceptance_compaction_invalidates_actual_reuse_records`、`e2e::trusted_compaction_keeps_vault_but_bumps_generation` |
+| A5 | 缺 Schema 时只检查“是对象”就执行 | 代理执行分支缺 Schema 即 `invalid_tool_json` 失败关闭 | `acceptance_tool_without_schema_does_not_execute`、`executor::proxy_executor_requires_declared_schema_fail_closed` |
+| A6 | Status 分支原样转发上游错误体 | `Engine::sanitize_upstream_error` 在公共引擎边界清理（原值换回占位符 + 残余再脱敏，失败折叠为 `upstream_error`） | `acceptance_upstream_error_body_is_sanitized_at_engine_boundary`、`mutation::mutation_unscrubbed_upstream_error_leaks_echoed_secret` |
+
+**修复过程中发现并修正的新缺陷（未在验收清单内）**：客户端出口最初把 `AuthSlot` 展开为真实秘密，
+使凭据经客户端参数外泄。已引入 `RestoreMode::{Executor, Client}`：客户端出口只下发 `cred/...`
+引用标签，真实秘密仅在执行器出口的局部副本中出现。
+
+**更正（项目方 2026-11-27 复核）**：`demo` 走代理执行模式，客户端实际收到 `[[MASK:...]]` 占位符，
+不能用它验证 `cred/` 标签（原文「`demo` 实测客户端参数为 `cred/demo/crm`」不成立）。
+该行为改由 `ldm-itest executor::client_executor_mode_auth_slot_gets_ref_label_not_secret` 覆盖，
+并经项目方变异验证：把 `RestoreMode::Client` 改为写 `secret_view()` → 测试变红（3 passed / 1 failed），
+还原后复绿。
+
+**唯一执行者的默认值选择**：默认 `Client`。理由是代理执行需要可信 Schema 与受控执行器配置，
+默认开启会让未声明 Schema 的现有接入直接失败；默认客户端执行则代理不产生任何本地副作用，
+符合“不得双执行”的验收要求。既有代理执行用例已显式改为 `with_proxy_execution()` 并声明 Schema。
 
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
@@ -65,6 +99,19 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 | 字段白名单 | mutation_skipping_field_whitelist_expands_unauthorized_fields | 非授权字段展开真值 |
 | 文本禁秘密（deny_secrets） | mutation_allowing_text_secret_expansion_leaks_key | 秘密进入客户端文本 |
 | 恢复后 Schema 校验 | mutation_skipping_schema_validation_passes_bad_types | 类型非法参数到达执行器 |
+
+### 5.1 8.x 修复新增的负对照（本轮实测，逐条摘除保护后必红）
+
+| 摘除的保护 | 变异点 | 变红的测试 |
+| --- | --- | --- |
+| 目标必填 | `ctx.target_service` 回退为 `Some("crm")` | `credentials::tests::unknown_exec_target_is_denied` |
+| audience 参与判定 | `if target != c.audience` 恒假 | `credentials::tests::audience_field_participates_in_decision` |
+| 压缩实际失效 | `invalidate_stale_generations` 换成 `g as usize` | `acceptance_compaction_invalidates_actual_reuse_records` |
+| 复用查询绑定代次 | 代次恒为 0 | `acceptance_compaction_invalidates_actual_reuse_records` |
+| 缺 Schema 失败关闭 | 缺 Schema 时用空 object schema 兜底 | `executor::proxy_executor_requires_declared_schema_fail_closed` |
+| 非流式客户端恢复 | `client_restore` 置 None | `acceptance_nonstream_client_receives_executable_tool_arguments` |
+| SSE 客户端恢复 | `with_client_restore(..., None)` | `acceptance_stream_client_receives_executable_tool_arguments` |
+| 上游错误体清理 | 直接透传 `err_body` | `acceptance_upstream_error_body_is_sanitized_at_engine_boundary` |
 
 ## 6. 未实现非目标与已知限制（均为 change 内声明过的边界）
 

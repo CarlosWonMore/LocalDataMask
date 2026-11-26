@@ -268,6 +268,7 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         b"stale body",
         b"[[OLD-MASKED]]".to_vec(),
         old_v,
+        0,
     );
 
     // 忽略标志（错误）：Routine 下直接吐旧结果
@@ -279,6 +280,7 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         b"stale body",
         &new_v,
         UpgradeMode::Routine,
+        0,
     );
     assert!(
         matches!(hit, ReuseDecision::Hit { .. }),
@@ -294,6 +296,7 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         b"stale body",
         &new_v,
         UpgradeMode::SecurityFix,
+        0,
     );
     assert!(
         matches!(blocked, ReuseDecision::Blocked { .. }),
@@ -394,4 +397,185 @@ fn mutation_skipping_schema_validation_passes_bad_types() {
 
     let after_restore_ok = serde_json::json!({"amount": 42});
     assert!(ldm_proxy::schema::validate(&after_restore_ok, &schema, "$").is_ok());
+}
+
+// ---------------- 8.x 独立验收修复的负对照 ----------------
+
+/// 变异 D：目标为 None 时跳过目标/受众校验（8.3）-> 返回秘密。
+#[test]
+fn mutation_missing_target_skips_audience_check_leaks_secret() {
+    use ldm_proxy::credentials::{CredentialRegistry, ExecContext, ExecutionAdapter};
+
+    struct Adapter(CredentialRegistry);
+    impl ExecutionAdapter for Adapter {
+        fn registry(&self) -> &CredentialRegistry {
+            &self.0
+        }
+    }
+
+    let mut reg = CredentialRegistry::new();
+    reg.register(
+        "cred/t1/crm",
+        "t1",
+        "crm",
+        CRED_REG,
+        vec!["crm.push".into()],
+        vec!["headers.authorization".into()],
+        "crm",
+    );
+    let a = Adapter(reg);
+    let ctx = ExecContext {
+        tool: "crm.push",
+        field_path: "headers.authorization",
+        tenant: "t1",
+        target_service: None,
+        is_auth_field: true,
+    };
+    // 负对照：旧实现（None 跳过比较）会把秘密交给未知目标
+    let old_behaviour = a.registry().get("cred/t1/crm").map(|c| c.secret_view());
+    assert_eq!(
+        old_behaviour.as_deref(),
+        Some(CRED_REG.as_bytes()),
+        "负对照复现：无目标校验即可取到秘密"
+    );
+    // 真实实现必须拒绝
+    assert!(
+        matches!(
+            a.resolve_secret("cred/t1/crm", &ctx),
+            Err(MaskError::CredentialPolicyDenied { .. })
+        ),
+        "未知目标必须失败关闭"
+    );
+}
+
+/// 变异 E：压缩只递增计数、不失效复用记录（8.4）-> 旧 masked 字节继续命中。
+#[test]
+fn mutation_compaction_counting_only_keeps_stale_reuse() {
+    use ldm_core::scope::{TrustedSession, VaultVisibility};
+
+    let keys = KeyRing::new(MASTER);
+    let session = TrustedSession {
+        tenant: "t".into(),
+        client: "c".into(),
+        header_type: "x-session-id".into(),
+        value_key: "compact-mut".into(),
+    };
+    let vis = VaultVisibility::Trusted(session);
+    let v1 = DetectorVersions {
+        normalization: 1,
+        detector: 1,
+        policy: 1,
+    };
+    let mut store = ReuseStore::new();
+    store.record(
+        &keys,
+        &vis,
+        ldm_core::model::BlockKind::Text,
+        Some("user"),
+        b"same bytes",
+        b"[[MASK:PHONE:OLDMASK1]]".to_vec(),
+        v1,
+        0,
+    );
+    // 负对照：代次推进后仍按旧代次查询 = 只改计数不改行为
+    let stale = store.check(
+        &keys,
+        &vis,
+        ldm_core::model::BlockKind::Text,
+        Some("user"),
+        b"same bytes",
+        &v1,
+        UpgradeMode::Routine,
+        0,
+    );
+    assert!(
+        matches!(stale, ReuseDecision::Hit { .. }),
+        "负对照复现：忽略代次即可继续复用旧结果"
+    );
+    // 真实实现：代次推进后必须整块重检
+    let invalidated = store.invalidate_stale_generations(&vis, 1);
+    assert_eq!(invalidated, 1, "压缩必须实际移除旧代次记录");
+    let after = store.check(
+        &keys,
+        &vis,
+        ldm_core::model::BlockKind::Text,
+        Some("user"),
+        b"same bytes",
+        &v1,
+        UpgradeMode::Routine,
+        1,
+    );
+    assert!(
+        matches!(after, ReuseDecision::Recheck { .. }),
+        "压缩后同内容不得再命中"
+    );
+}
+
+/// 变异 F：客户端参数不做受控恢复（8.1/8.2）-> 客户端只拿到占位符，无法执行。
+#[test]
+fn mutation_client_args_unrestored_are_not_executable() {
+    let h = Harness::new();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
+    let ctx = h.open_ctx("c-mut-f", &[], "mut-f-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let mtext = String::from_utf8_lossy(&masked).into_owned();
+    // 负对照：上游/模型侧参数就是占位符，直接交给客户端即不可执行
+    assert!(
+        mtext.contains("[[MASK:PHONE:"),
+        "负对照前提：模型侧参数本是占位符"
+    );
+    assert!(
+        !mtext.contains(PHONE_A),
+        "负对照复现：未恢复的参数里没有可执行真实值"
+    );
+    // 真实实现（客户端执行模式）必须给出可执行值
+    use mock_llm::{MockLlm, Script};
+    let phone = ldm_core::placeholder::find_placeholders(&mtext)
+        .into_iter()
+        .map(|(s, e, _, _)| mtext[s..e].to_string())
+        .find(|t| t.contains("PHONE"))
+        .unwrap();
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "mut-f-call".into(),
+            "crm.lookup".into(),
+            format!(r#"{{"phone":"{phone}"}}"#),
+        )],
+    )));
+    let client = h.chat(&ctx, &body, false).unwrap();
+    assert!(
+        String::from_utf8_lossy(&client).contains(PHONE_A),
+        "客户端出口必须恢复为可执行参数"
+    );
+}
+
+/// 变异 G：上游错误体不清理（8.6）-> 上游回显的敏感值直达客户端。
+#[test]
+fn mutation_unscrubbed_upstream_error_leaks_echoed_secret() {
+    let h = Harness::new();
+    let body = std::fs::read("../../fixtures/requests/basic_pii.json").unwrap();
+    let ctx = h.open_ctx("c-mut-g", &[], "mut-g-1");
+    // 负对照：上游原样回显错误体（旧行为）会把明文送到客户端
+    let echoed = format!("upstream rejected: {PHONE_A}");
+    assert!(echoed.contains(PHONE_A), "负对照前提成立");
+    // 真实实现：引擎边界清理后客户端拿不到原值
+    h.push_script(mock_llm::Script::Status {
+        code: 502,
+        body: echoed,
+    });
+    let client = h.chat(&ctx, &body, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(!got.contains(PHONE_A), "引擎边界必须清理上游错误体: {got}");
 }

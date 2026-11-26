@@ -15,6 +15,8 @@ mod e2e;
 #[cfg(test)]
 mod e2e_gap;
 #[cfg(test)]
+mod executor;
+#[cfg(test)]
 mod leak_scan;
 #[cfg(test)]
 mod matrix_check;

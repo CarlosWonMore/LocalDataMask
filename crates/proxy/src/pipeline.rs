@@ -38,6 +38,18 @@ pub struct RequestCtx {
     pub client_fpr: Option<String>,
 }
 
+/// 工具调用的唯一执行者（tasks 8.1/8.2 语义闸门）。
+///
+/// 一个 tool_call 只允许交给一方执行：要么代理受控执行器，要么客户端。
+/// 禁止把同一调用既下发给客户端又在本地执行（双重执行会重复业务副作用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolExecutor {
+    /// 客户端执行：代理不执行任何工具，把已恢复为客户端可执行形态的参数下发。
+    Client,
+    /// 代理受控执行器执行：必须有可校验的工具 Schema，且不再把该调用下发给客户端。
+    Proxy,
+}
+
 /// 管线配置（不含任何秘密；秘密在 KeyRing / CredentialRegistry）。
 pub struct PipelineConfig {
     pub tenant: String,
@@ -45,6 +57,8 @@ pub struct PipelineConfig {
     pub trusted_headers: TrustedHeaderConfig,
     /// 升级模式：常规 / 安全修复 / 强制重扫
     pub upgrade: UpgradeMode,
+    /// 工具调用唯一执行者。默认客户端执行：代理不越权执行未声明 Schema 的调用。
+    pub executor: ToolExecutor,
 }
 
 impl PipelineConfig {
@@ -56,7 +70,14 @@ impl PipelineConfig {
             ),
             trusted_headers: TrustedHeaderConfig::default(),
             upgrade: UpgradeMode::Routine,
+            executor: ToolExecutor::Client,
         }
+    }
+
+    /// 切换为代理受控执行器模式（要求请求声明工具 Schema）。
+    pub fn with_proxy_executor(mut self) -> Self {
+        self.executor = ToolExecutor::Proxy;
+        self
     }
 }
 
@@ -138,7 +159,8 @@ impl Engine {
         }
     }
 
-    /// 可信压缩标头处理（4.3）：只推进前缀代次并审计；vault 不动。
+    /// 可信压缩标头处理（4.3 / 8.4）：推进前缀代次，并**实际**失效旧复用记录；
+    /// vault 与 token 映射保留（压缩后受控回填必须仍然可用）。
     pub fn note_compaction(
         &mut self,
         ctx: &mut RequestCtx,
@@ -146,6 +168,9 @@ impl Engine {
     ) {
         if let StateScope::Trusted(session) = ctx.state.clone() {
             let g = self.sessions.note_compaction(&session);
+            // 代次推进必须落到复用记录上，不能只递增计数：
+            // 旧代次记录在此整体移除，后续请求对这些块只能整块重检。
+            let invalidated = self.reuse.invalidate_stale_generations(&ctx.vault, g);
             audit.record(
                 AuditEvent::new(
                     AuditAction::ClientCompaction,
@@ -153,7 +178,7 @@ impl Engine {
                     CURRENT_VERSIONS,
                 )
                 .with_session(ctx.session_alias.clone())
-                .with_count(g as usize),
+                .with_count(invalidated),
             );
         }
     }
@@ -190,6 +215,12 @@ impl Engine {
         let trusted = ctx.state.is_trusted();
         let mut patches: Vec<RawPatch> = Vec::new();
         let mut masked_total = 0usize;
+        // 压缩代次：可信会话才有非零代次；请求级可见域恒为 0（不跨请求复用）。
+        // 必须在解构 self 之前读取（sessions 与 reuse 同属 self）。
+        let prefix_generation = match &ctx.state {
+            StateScope::Trusted(s) => self.sessions.generation(s),
+            StateScope::Request(_) => 0,
+        };
 
         let Engine {
             cfg,
@@ -221,6 +252,7 @@ impl Engine {
                     raw_inner,
                     &cur,
                     cfg.upgrade,
+                    prefix_generation,
                 );
                 match decision {
                     ReuseDecision::Hit {
@@ -331,7 +363,15 @@ impl Engine {
 
             if trusted {
                 reuse.record_masked_span(
-                    keys, &ctx.vault, block.kind, block.role, body, node, &mp, cur,
+                    keys,
+                    &ctx.vault,
+                    block.kind,
+                    block.role,
+                    body,
+                    node,
+                    &mp,
+                    cur,
+                    prefix_generation,
                 );
             }
         }
@@ -414,6 +454,7 @@ trait ReuseRecordExt {
         node: &ldm_codec::json_span::Node<'_>,
         decoded_patches: &[ldm_store::engine::MaskPatch],
         versions: DetectorVersions,
+        prefix_generation: u64,
     );
 }
 
@@ -429,6 +470,7 @@ impl ReuseRecordExt for ReuseStore {
         node: &ldm_codec::json_span::Node<'_>,
         decoded_patches: &[ldm_store::engine::MaskPatch],
         versions: DetectorVersions,
+        prefix_generation: u64,
     ) {
         let raw_inner = &body[node.inner.0..node.inner.1];
         // decoded 补丁坐标经转义映射得到该块独立的 raw 补丁序列（相对 raw_inner）
@@ -445,7 +487,16 @@ impl ReuseRecordExt for ReuseStore {
             }
         }
         if let Ok(masked) = apply_patches(raw_inner, rp) {
-            self.record(keys, visibility, kind, role, raw_inner, masked, versions);
+            self.record(
+                keys,
+                visibility,
+                kind,
+                role,
+                raw_inner,
+                masked,
+                versions,
+                prefix_generation,
+            );
         }
     }
 }

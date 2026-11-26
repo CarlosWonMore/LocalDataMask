@@ -25,7 +25,7 @@ use ldm_store::vault::Vault;
 use serde_json::Value;
 
 use crate::credentials::CredentialRegistry;
-use crate::pipeline::{Engine, RequestCtx, CURRENT_VERSIONS};
+use crate::pipeline::{Engine, RequestCtx, ToolExecutor, CURRENT_VERSIONS};
 use crate::upstream::{ToolRuntime, TransportAuth, Upstream, UpstreamOutcome};
 
 const AUDIENCE_MODEL: &str = "model-upstream";
@@ -75,6 +75,10 @@ impl Snapshot {
     pub fn get(&self, placeholder: &str) -> Option<&SnapshotEntry> {
         self.map.get(placeholder)
     }
+    /// 遍历全部 token -> 条目（上游错误清理需要按已知原值反查 token）。
+    pub fn entries(&self) -> impl Iterator<Item = (&String, &SnapshotEntry)> {
+        self.map.iter()
+    }
     /// 字符串恰为单个占位符时取出（数值类型恢复判据）。
     pub fn resolve_exact(&self, s: &str) -> Option<&SnapshotEntry> {
         let t = s.trim();
@@ -113,6 +117,71 @@ impl ResolveView for TextRestore<'_> {
     }
 }
 
+// ---------------------------------------------------------------- 客户端执行参数
+
+/// 参数恢复的目标出口：决定鉴权槽能否展开真实秘密。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreMode {
+    /// 代理受控执行器出口：鉴权槽按注册表换真实秘密，仅存活于本次执行局部。
+    Executor,
+    /// 客户端出口：鉴权槽只给不可鉴权的引用标签；真实秘密永不出代理进程。
+    Client,
+}
+
+/// 客户端执行模式下的工具参数恢复器（tasks 8.1/8.2）。
+///
+/// 语义边界：
+/// - 只恢复普通 PII（字段策略 RestorePii）；绝不能把执行秘密展开进客户端参数。
+/// - 鉴权槽（AuthSlot）只允许回填不可鉴权的引用标签，真实秘密永远留在执行器侧。
+/// - 未声明策略/禁止字段出现占位符时拒绝整次调用（失败关闭），不下发半成品参数。
+pub struct ClientArgsRestorer<'a> {
+    pub ctx: &'a RequestCtx,
+    pub policies: &'a HashMap<String, ToolPolicy>,
+    pub schemas: &'a HashMap<String, Value>,
+    pub snap: &'a Snapshot,
+    pub registry: &'a CredentialRegistry,
+    pub audit: &'a dyn AuditSink,
+}
+
+impl ClientArgsRestorer<'_> {
+    /// 把模型产出的 masked 参数恢复为客户端可执行形态；失败即失败关闭。
+    ///
+    /// 调用方只在“客户端为唯一执行者”时构造并使用本类型，因此这里不做执行者
+    /// 裁决；裁决在 chat() 按 PipelineConfig::executor 完成，避免两条路径各判一次。
+    pub fn restore(&self, tool: &str, args_masked: &str) -> Result<String, MaskError> {
+        let trimmed = args_masked.trim();
+        if trimmed.is_empty() {
+            return Ok(args_masked.to_string());
+        }
+        let parsed: Value =
+            serde_json::from_str(trimmed).map_err(|_| MaskError::InvalidToolJson {
+                reason: "client arguments incomplete-or-invalid",
+                at: None,
+            })?;
+        let mut out = parsed;
+        // 未声明策略的工具按空策略处理：任何占位符都会命中 Forbidden 分支被拒绝。
+        let empty = ToolPolicy::default();
+        let policy = self.policies.get(tool).unwrap_or(&empty);
+        restore_walk(
+            self.ctx,
+            tool,
+            &mut out,
+            "",
+            policy,
+            self.snap,
+            self.registry,
+            self.audit,
+            RestoreMode::Client,
+        )?;
+        // 客户端执行分支不持有 Schema（Schema 缺失正是该分支的前提），
+        // 因此这里不做代理侧校验；代理执行分支由 prepare_args 强制校验。
+        serde_json::to_string(&out).map_err(|_| MaskError::InvalidToolJson {
+            reason: "client arguments not serializable",
+            at: None,
+        })
+    }
+}
+
 // ---------------------------------------------------------------- 完成调用
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +190,8 @@ pub struct CompletedCall {
     pub name: String,
     /// 完整参数 JSON 文本（模型侧 masked 形态）
     pub arguments_masked: String,
+    /// 协议内的调用序号（SSE 按 index 累积；非流式按数组下标）
+    pub index: u64,
 }
 
 // ---------------------------------------------------------------- 非流式
@@ -136,6 +207,18 @@ impl Engine {
         snap: &Snapshot,
         body: &[u8],
         audit: &dyn AuditSink,
+    ) -> Result<ResponseOutcome, MaskError> {
+        self.process_response_json_with(snap, body, audit, None)
+    }
+
+    /// 非流式响应处理。传入 `client_restore` 时（客户端为唯一执行者），
+    /// 会在**同一份客户端字节**里把 tool_calls 参数恢复为可执行形态（tasks 8.1）。
+    pub fn process_response_json_with(
+        &self,
+        snap: &Snapshot,
+        body: &[u8],
+        audit: &dyn AuditSink,
+        client_restore: Option<&ClientArgsRestorer<'_>>,
     ) -> Result<ResponseOutcome, MaskError> {
         let root = parse(body)?;
         let mut patches: Vec<RawPatch> = Vec::new();
@@ -160,6 +243,39 @@ impl Engine {
                 });
             }
         }
+        // 客户端执行模式：同一响应体内把工具参数恢复为可执行形态（唯一执行者出口）。
+        if let Some(restorer) = client_restore {
+            for tc in openai::tool_calls_nodes(&root) {
+                let name = tc
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .map(|n| n.decoded.clone())
+                    .unwrap_or_default();
+                let Some(args) = tc.get("function").and_then(|f| f.get("arguments")) else {
+                    continue;
+                };
+                match restorer.restore(&name, &args.decoded) {
+                    Ok(restored) => patches.push(RawPatch {
+                        start: args.inner.0,
+                        end: args.inner.1,
+                        replacement: escape_json(restored.as_bytes()),
+                    }),
+                    Err(_) => {
+                        // 该调用不能恢复为可执行形态：保持 masked 参数下发（客户端解析不到
+                        // 占位符因而无法误执行），并留审计。绝不为了“能用”而下发半成品。
+                        audit.record(
+                            AuditEvent::new(
+                                AuditAction::ToolRejected,
+                                "resp".to_string(),
+                                CURRENT_VERSIONS,
+                            )
+                            .with_block("tool_args", format!("client:{name}")),
+                        );
+                    }
+                }
+            }
+        }
+
         if tokens_restored > 0 {
             audit.record(
                 AuditEvent::new(
@@ -181,7 +297,7 @@ impl Engine {
 
 fn collect_calls(root: &Node<'_>) -> Vec<CompletedCall> {
     let mut calls = Vec::new();
-    for tc in openai::tool_calls_nodes(root) {
+    for (i, tc) in openai::tool_calls_nodes(root).into_iter().enumerate() {
         let id = tc.get("id").map(|n| n.decoded.clone()).unwrap_or_default();
         let name = tc
             .get("function")
@@ -193,10 +309,15 @@ fn collect_calls(root: &Node<'_>) -> Vec<CompletedCall> {
             .and_then(|f| f.get("arguments"))
             .map(|n| n.decoded.clone())
             .unwrap_or_default();
+        let index = tc
+            .get("index")
+            .and_then(|n| n.decoded.parse::<u64>().ok())
+            .unwrap_or(i as u64);
         calls.push(CompletedCall {
             call_id: id,
             name,
             arguments_masked: args,
+            index,
         });
     }
     calls
@@ -220,6 +341,8 @@ pub struct StreamTransformer<'a> {
     first_id: Option<String>,
     out: Vec<Vec<u8>>,
     error: Option<MaskError>,
+    /// 客户端执行模式下的参数恢复器：合成 delta 必须携带可执行参数（tasks 8.2）。
+    client_restore: Option<&'a ClientArgsRestorer<'a>>,
 }
 
 #[derive(Debug, Default)]
@@ -231,6 +354,14 @@ struct CallBuf {
 
 impl<'a> StreamTransformer<'a> {
     pub fn new(resolver: &'a TextRestore<'a>) -> Self {
+        Self::with_client_restore(resolver, None)
+    }
+
+    /// 指定客户端执行参数恢复器；Some 时必须保证下发的工具参数可执行。
+    pub fn with_client_restore(
+        resolver: &'a TextRestore<'a>,
+        client_restore: Option<&'a ClientArgsRestorer<'a>>,
+    ) -> Self {
         Self {
             asm: SseAssembler::new(),
             text: Some(StreamingRehydrator::new(resolver)),
@@ -240,6 +371,7 @@ impl<'a> StreamTransformer<'a> {
             first_id: None,
             out: Vec::new(),
             error: None,
+            client_restore,
         }
     }
 
@@ -266,19 +398,49 @@ impl<'a> StreamTransformer<'a> {
             None => {}
         }
         // 缓冲的工具调用：完整 args 一次性合法发出（不透传残片）
+        let mut pending: Vec<Vec<u8>> = Vec::new();
         for (idx, c) in &self.calls {
-            self.out.push(synth_tool_delta(&self.first_id, *idx, c));
+            match self.client_restore {
+                None => pending.push(synth_tool_delta(
+                    &self.first_id,
+                    *idx,
+                    &c.id,
+                    &c.name,
+                    &c.args,
+                )),
+                Some(r) => {
+                    let masked = String::from_utf8_lossy(&c.args).into_owned();
+                    match r.restore(&c.name, &masked) {
+                        Ok(restored) => pending.push(synth_tool_delta(
+                            &self.first_id,
+                            *idx,
+                            &c.id,
+                            &c.name,
+                            restored.as_bytes(),
+                        )),
+                        Err(e) => {
+                            // 参数无法恢复/校验不通过：失败关闭，不下发不可执行参数
+                            self.fail(e);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for ev in pending {
+            self.out.push(ev);
         }
         if let Some(fe) = self.finish_event.take() {
             self.out.push(fe.raw.clone());
         }
         let mut calls: Vec<CompletedCall> = self
             .calls
-            .values()
-            .map(|c| CompletedCall {
+            .iter()
+            .map(|(idx, c)| CompletedCall {
                 call_id: c.id.clone(),
                 name: c.name.clone(),
                 arguments_masked: String::from_utf8_lossy(&c.args).into_owned(),
+                index: *idx,
             })
             .collect();
         calls.sort_by(|a, b| a.call_id.cmp(&b.call_id));
@@ -446,7 +608,15 @@ fn synth_text_delta(id: &Option<String>, text: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn synth_tool_delta(id: &Option<String>, idx: u64, c: &CallBuf) -> Vec<u8> {
+fn synth_tool_delta(
+    id: &Option<String>,
+    idx: u64,
+    call_id: &str,
+    name: &str,
+    args: &[u8],
+) -> Vec<u8> {
+    let id_label = Value::String(call_id.to_string());
+    let args_text = String::from_utf8_lossy(args).into_owned();
     let mut envelope = serde_json::Map::new();
     if let Some(i) = id {
         envelope.insert("id".into(), Value::String(i.clone()));
@@ -461,9 +631,9 @@ fn synth_tool_delta(id: &Option<String>, idx: u64, c: &CallBuf) -> Vec<u8> {
             "index": 0,
             "delta": { "tool_calls": [{
                 "index": idx,
-                "id": c.id,
+                "id": id_label,
                 "type": "function",
-                "function": { "name": c.name, "arguments": String::from_utf8_lossy(&c.args).into_owned() }
+                "function": { "name": name, "arguments": args_text }
             }] }
         })]),
     );
@@ -523,7 +693,17 @@ impl Engine {
         audit: &dyn AuditSink,
     ) -> Result<Value, MaskError> {
         let mut out = args.clone();
-        restore_walk(ctx, tool, &mut out, "", policy, snap, registry, audit)?;
+        restore_walk(
+            ctx,
+            tool,
+            &mut out,
+            "",
+            policy,
+            snap,
+            registry,
+            audit,
+            RestoreMode::Executor,
+        )?;
         if let Some(s) = schema {
             crate::schema::validate(&out, s, "$")?;
         } else if !out.is_object() {
@@ -546,6 +726,7 @@ fn restore_walk(
     snap: &Snapshot,
     registry: &CredentialRegistry,
     audit: &dyn AuditSink,
+    mode: RestoreMode,
 ) -> Result<(), MaskError> {
     match v {
         Value::Object(map) => {
@@ -557,7 +738,7 @@ fn restore_walk(
                     format!("{path}.{k}")
                 };
                 if let Some(child) = map.get_mut(&k) {
-                    restore_walk(ctx, tool, child, &np, policy, snap, registry, audit)?;
+                    restore_walk(ctx, tool, child, &np, policy, snap, registry, audit, mode)?;
                 }
             }
             Ok(())
@@ -565,7 +746,7 @@ fn restore_walk(
         Value::Array(items) => {
             for (i, child) in items.iter_mut().enumerate() {
                 let np = format!("{path}[{i}]");
-                restore_walk(ctx, tool, child, &np, policy, snap, registry, audit)?;
+                restore_walk(ctx, tool, child, &np, policy, snap, registry, audit, mode)?;
             }
             Ok(())
         }
@@ -635,8 +816,16 @@ fn restore_walk(
                             });
                         }
                     }
-                    // 真实秘密只进入执行局部的 args 副本
-                    *s = String::from_utf8_lossy(&cred.secret_view()).into_owned();
+                    match mode {
+                        // 执行器出口：真实秘密只进入本次执行的局部 args 副本。
+                        RestoreMode::Executor => {
+                            *s = String::from_utf8_lossy(&cred.secret_view()).into_owned();
+                        }
+                        // 客户端出口：只下发不可鉴权的引用标签，秘密永不出代理进程。
+                        RestoreMode::Client => {
+                            *s = label;
+                        }
+                    }
                     Ok(())
                 }
                 Some(FieldPolicy::RestorePii) => {
@@ -733,6 +922,7 @@ impl Engine {
         audit: &dyn AuditSink,
     ) -> Result<ChatOutcome, MaskError> {
         let schemas = Self::extract_schemas(body);
+        let executor = self.cfg.executor;
         let mut current = self.mask_request(body, ctx, creds, audit)?;
         let mut client_bytes = Vec::new();
         let mut turns = 0usize;
@@ -756,14 +946,33 @@ impl Engine {
                     code,
                     body: err_body,
                 } => {
-                    // 传输失败（含上游 401）：错误 body 原样转发，不执行工具、不重试
-                    let _ = code;
-                    client_bytes.extend_from_slice(&err_body);
+                    // 传输失败（含上游 401）：不执行工具、不重试。
+                    // 错误体在**公共引擎边界**清理：任何 Upstream 实现回显的请求敏感值
+                    // 都会在此被换回占位符或折叠为通用错误，不能只依赖 HTTP 实现自律。
+                    let sanitized =
+                        self.sanitize_upstream_error(ctx, creds, code, &err_body, audit);
+                    client_bytes.extend_from_slice(&sanitized);
                     break;
                 }
                 UpstreamOutcome::Json(resp) => {
                     let snap = self.snapshot(ctx);
-                    let outcome = self.process_response_json(&snap, &resp, audit)?;
+                    let restorer = ClientArgsRestorer {
+                        ctx,
+                        policies: tool_policies,
+                        schemas: &schemas,
+                        snap: &snap,
+                        registry,
+                        audit,
+                    };
+                    // 唯一执行者：只有客户端执行模式才在出口给出可执行参数（8.1）。
+                    // 代理执行模式下这些调用由代理消化，绝不能再以可执行形态下发给客户端。
+                    let client_restore = if executor == ToolExecutor::Client {
+                        Some(&restorer)
+                    } else {
+                        None
+                    };
+                    let outcome =
+                        self.process_response_json_with(&snap, &resp, audit, client_restore)?;
                     client_bytes.extend_from_slice(&outcome.forwarded);
                     outcome.calls
                 }
@@ -773,7 +982,22 @@ impl Engine {
                         snap: &snap,
                         deny_secrets: true,
                     };
-                    let mut st = StreamTransformer::new(&resolver);
+                    // 客户端执行模式下，合成工具 delta 的参数必须是可执行形态（tasks 8.2）。
+                    let restorer = ClientArgsRestorer {
+                        ctx,
+                        policies: tool_policies,
+                        schemas: &schemas,
+                        snap: &snap,
+                        registry,
+                        audit,
+                    };
+                    // SSE 出口同样只在客户端执行模式恢复可执行参数（8.2）。
+                    let client_restore = if executor == ToolExecutor::Client {
+                        Some(&restorer)
+                    } else {
+                        None
+                    };
+                    let mut st = StreamTransformer::with_client_restore(&resolver, client_restore);
                     for bytes in chunks {
                         st.feed(&bytes);
                         if st.error.is_some() {
@@ -791,6 +1015,18 @@ impl Engine {
                 }
             };
             if calls.is_empty() {
+                break;
+            }
+            // 唯一执行者：客户端模式下这些调用已随响应体下发，代理绝不重复执行。
+            if executor == ToolExecutor::Client {
+                audit.record(
+                    AuditEvent::new(
+                        AuditAction::UpstreamForwarded,
+                        ctx.correlation.clone(),
+                        CURRENT_VERSIONS,
+                    )
+                    .with_block("tool_args", format!("client_executor:{}", calls.len())),
+                );
                 break;
             }
             // 助手 tool_calls + 工具结果消息回填对话（masked 形态）
@@ -892,6 +1128,22 @@ impl Engine {
                 reason: "tool-no-policy",
             });
         };
+        // 8.5：恢复后的参数必须能按声明 Schema 校验。请求未声明该工具 Schema 时
+        // 代理没有校验依据，失败关闭——不执行、也不下发可执行参数。
+        let Some(schema) = schemas.get(&call.name) else {
+            audit.record(
+                AuditEvent::new(
+                    AuditAction::ToolRejected,
+                    ctx.correlation.clone(),
+                    CURRENT_VERSIONS,
+                )
+                .with_block("tool_args", format!("tool:{}#schema-missing", call.name)),
+            );
+            return Err(MaskError::InvalidToolJson {
+                reason: "tool schema not declared by request",
+                at: None,
+            });
+        };
         let parsed: Value = serde_json::from_str(call.arguments_masked.trim()).map_err(|_| {
             MaskError::InvalidToolJson {
                 reason: "arguments incomplete-or-invalid",
@@ -902,7 +1154,7 @@ impl Engine {
             ctx,
             &call.name,
             &parsed,
-            schemas.get(&call.name),
+            Some(schema),
             policy,
             registry,
             snap,
@@ -920,6 +1172,63 @@ impl Engine {
         runtime
             .execute(&call.name, &restored_json)
             .map_err(|fail| MaskError::ExecutionFailed { code: fail.code })
+    }
+
+    /// 上游错误响应的公共清理（8.6）。
+    ///
+    /// 必须在**引擎边界**统一执行，而不是依赖某个具体的 HTTP Upstream 实现：
+    /// 任何自定义 Transport 都可能把请求里的敏感值原样回显在错误体里。
+    /// 策略 = 先用请求 vault 已知原值反查替换为对应 token，再对残留文本跑一次
+    /// 常规检测脱敏；无法解码或清理失败的错误体一律折叠为通用错误码（失败关闭）。
+    pub fn sanitize_upstream_error(
+        &mut self,
+        ctx: &RequestCtx,
+        creds: &dyn CredentialHook,
+        status: u16,
+        body: &[u8],
+        audit: &dyn AuditSink,
+    ) -> Vec<u8> {
+        let generic = || {
+            format!("{{\"error\":{{\"code\":\"upstream_error\",\"status\":{status}}}}}")
+                .into_bytes()
+        };
+        let Ok(text) = std::str::from_utf8(body) else {
+            return generic();
+        };
+        // 1) 已知 vault 原值 -> 对应占位符（长值优先，避免短值先切开长值）
+        let snap = self.snapshot(ctx);
+        let mut scrubbed = text.to_string();
+        let mut known: Vec<(String, String)> = snap
+            .entries()
+            .map(|(token, e)| {
+                (
+                    String::from_utf8_lossy(&e.value).into_owned(),
+                    token.clone(),
+                )
+            })
+            .filter(|(v, _)| !v.is_empty())
+            .collect();
+        known.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+        for (value, token) in known {
+            if scrubbed.contains(&value) {
+                scrubbed = scrubbed.replace(&value, &token);
+            }
+        }
+        // 2) 残留文本按正常检测规则再脱敏（未注册秘密会直接失败关闭）
+        let masked = match self.mask_plain_text(ctx, creds, &scrubbed, audit) {
+            Ok(m) => m,
+            Err(_) => return generic(),
+        };
+        audit.record(
+            AuditEvent::new(
+                AuditAction::UpstreamBlocked,
+                ctx.correlation.clone(),
+                CURRENT_VERSIONS,
+            )
+            .with_block("error", format!("upstream_status:{status}"))
+            .with_count(0),
+        );
+        masked.into_bytes()
     }
 
     /// 工具结果 / 任意文本再脱敏（与请求块同一套规则）。

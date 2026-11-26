@@ -169,13 +169,23 @@ pub trait ExecutionAdapter {
                 reason: "field-not-auth-slot",
             });
         }
+        // 目标服务必填：未声明目标的调用方无法证明受众，一律拒绝（禁止 Option::None 绕过）。
+        let Some(target) = ctx.target_service else {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "unknown-target",
+            });
+        };
         // 目标一致（禁止跨服务透传令牌）
-        if let Some(target) = ctx.target_service {
-            if target != c.target_service {
-                return Err(MaskError::CredentialPolicyDenied {
-                    reason: "audience-mismatch",
-                });
-            }
+        if target != c.target_service {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "audience-mismatch",
+            });
+        }
+        // 受众一致：凭据签发受众必须覆盖本次调用目标，受众与目标分离时同样不得放行。
+        if target != c.audience {
+            return Err(MaskError::CredentialPolicyDenied {
+                reason: "audience-mismatch",
+            });
         }
         Ok(c.secret.as_slice().to_vec())
     }
@@ -299,6 +309,66 @@ mod tests {
                 reason: "audience-mismatch"
             })
         ));
+    }
+
+    #[test]
+    fn unknown_exec_target_is_denied() {
+        // 8.3：执行目标未知（None）不得绕过目标与 audience 校验。
+        let a = Adapter(reg());
+        let e = a.resolve_secret(
+            "cred/stripe-main",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: None,
+                is_auth_field: true,
+            },
+        );
+        assert!(
+            matches!(
+                e,
+                Err(MaskError::CredentialPolicyDenied {
+                    reason: "unknown-target"
+                })
+            ),
+            "未声明目标服务必须拒绝: {e:?}"
+        );
+    }
+
+    #[test]
+    fn audience_field_participates_in_decision() {
+        // 8.3：Credential.audience 必须参与判定。目标服务匹配但 audience 不同 -> 拒绝。
+        let mut r = CredentialRegistry::new();
+        r.register(
+            "cred/aud-limited",
+            "t1",
+            "crm-v2",
+            b"sk-live-secret-9999",
+            vec!["charge.create".into()],
+            vec!["headers.authorization".into()],
+            "stripe",
+        );
+        let a = Adapter(r);
+        let e = a.resolve_secret(
+            "cred/aud-limited",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert!(
+            matches!(
+                e,
+                Err(MaskError::CredentialPolicyDenied {
+                    reason: "audience-mismatch"
+                })
+            ),
+            "audience 不匹配必须拒绝: {e:?}"
+        );
     }
 
     #[test]

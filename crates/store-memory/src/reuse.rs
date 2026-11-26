@@ -56,6 +56,9 @@ enum VisibilityKey {
 pub struct ReuseRecord {
     pub masked_raw_bytes: Vec<u8>,
     pub versions: DetectorVersions,
+    /// 记录产出时的可信会话前缀代次。客户端声明压缩后该代次推进，
+    /// 旧记录必须实际失效而不是仅把计数器加一（8.4）。
+    pub prefix_generation: u64,
 }
 
 /// 内容身份：HMAC(master, info || domain_tag || kind || role || raw_bytes)。
@@ -106,7 +109,10 @@ impl ReuseStore {
         Self::default()
     }
 
-    /// 查询复用；身份精确匹配 + 升级资格共同决定。
+    /// 查询复用；身份精确匹配 + 前缀代次 + 升级资格共同决定。
+    ///
+    /// prefix_generation 是本请求所在可信会话的当前代次（请求级可见域恒为 0）。
+    /// 记录代次落后即视为前缀已失效：整块重检（不删 vault，仅放弃旧 masked 字节）。
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -117,6 +123,7 @@ impl ReuseStore {
         raw: &[u8],
         current: &DetectorVersions,
         mode: UpgradeMode,
+        prefix_generation: u64,
     ) -> ReuseDecision {
         let identity = content_identity(keys, visibility, kind, role, raw);
         let Some(domain) = self.per_visibility.get(&visible_key(visibility)) else {
@@ -129,6 +136,12 @@ impl ReuseStore {
                 reason: "content-identity-mismatch",
             };
         };
+        // 压缩代次推进后旧复用记录失效（8.4）：只清前缀/复用记录，保留合法 vault。
+        if record.prefix_generation != prefix_generation {
+            return ReuseDecision::Recheck {
+                reason: "prefix-generation-advanced",
+            };
+        }
         match mode {
             UpgradeMode::ForcedRescan => ReuseDecision::Blocked {
                 reason: "admin-forced-rescan",
@@ -167,6 +180,7 @@ impl ReuseStore {
         raw: &[u8],
         masked_raw_bytes: Vec<u8>,
         versions: DetectorVersions,
+        prefix_generation: u64,
     ) {
         let identity = content_identity(keys, visibility, kind, role, raw);
         self.per_visibility
@@ -177,8 +191,24 @@ impl ReuseStore {
                 ReuseRecord {
                     masked_raw_bytes,
                     versions,
+                    prefix_generation,
                 },
             );
+    }
+
+    /// 压缩信号：使该可见域内代次落后的复用记录整体失效，返回受影响块数。
+    /// vault 不在本容器内，因此不会被清除（压缩只清前缀与复用记录）。
+    pub fn invalidate_stale_generations(
+        &mut self,
+        visibility: &VaultVisibility,
+        current_generation: u64,
+    ) -> usize {
+        let Some(domain) = self.per_visibility.get_mut(&visible_key(visibility)) else {
+            return 0;
+        };
+        let before = domain.len();
+        domain.retain(|_, r| r.prefix_generation == current_generation);
+        before - domain.len()
     }
 
     /// 管理员重扫后清空指定可见域并使旧记录整体失效。
@@ -258,6 +288,7 @@ mod tests {
             b"old text",
             b"[[MASK]]".to_vec(),
             versions(1),
+            0,
         );
         let hit = store.check(
             &k,
@@ -267,6 +298,7 @@ mod tests {
             b"old text",
             &versions(1),
             UpgradeMode::Routine,
+            0,
         );
         assert!(matches!(hit, ReuseDecision::Hit { .. }));
         let mut prefix_inserted = b"X".to_vec();
@@ -279,6 +311,7 @@ mod tests {
             &prefix_inserted,
             &versions(1),
             UpgradeMode::Routine,
+            0,
         );
         assert!(
             matches!(miss, ReuseDecision::Recheck { .. }),
@@ -300,6 +333,7 @@ mod tests {
             b"same",
             b"masked-1".to_vec(),
             versions(1),
+            0,
         );
         let d = store.check(
             &k,
@@ -309,6 +343,7 @@ mod tests {
             b"same",
             &versions(1),
             UpgradeMode::Routine,
+            0,
         );
         assert!(
             matches!(d, ReuseDecision::Recheck { .. }),
@@ -329,6 +364,7 @@ mod tests {
             b"body",
             b"masked".to_vec(),
             versions(1),
+            0,
         );
         let r = store.check(
             &k,
@@ -338,6 +374,7 @@ mod tests {
             b"body",
             &versions(2),
             UpgradeMode::Routine,
+            0,
         );
         assert!(matches!(r, ReuseDecision::Hit { .. }), "常规升级保留未变块");
         let s = store.check(
@@ -348,6 +385,7 @@ mod tests {
             b"body",
             &versions(2),
             UpgradeMode::SecurityFix,
+            0,
         );
         assert!(
             matches!(s, ReuseDecision::Blocked { .. }),
@@ -361,6 +399,7 @@ mod tests {
             b"body",
             &versions(2),
             UpgradeMode::ForcedRescan,
+            0,
         );
         assert!(matches!(f, ReuseDecision::Blocked { .. }));
         assert_eq!(store.invalidate(&vis), 1);
@@ -396,6 +435,7 @@ mod tests {
             b"b1",
             b"m1".to_vec(),
             versions(1),
+            0,
         );
         store.record(
             &k,
@@ -405,6 +445,7 @@ mod tests {
             b"b2",
             b"m2".to_vec(),
             versions(1),
+            0,
         );
         assert_eq!(store.invalidate(&vis), 2, "重扫影响块数须如实上报");
         assert_eq!(store.rescan_events, 1);
@@ -416,6 +457,7 @@ mod tests {
             b"b1",
             &versions(1),
             UpgradeMode::ForcedRescan,
+            0,
         );
         assert!(
             matches!(d, ReuseDecision::Recheck { .. }),
@@ -437,6 +479,7 @@ mod tests {
             b"body",
             b"masked".to_vec(),
             versions(1),
+            0,
         );
         let d = store.check(
             &k,
@@ -446,6 +489,7 @@ mod tests {
             b"body",
             &versions(1),
             UpgradeMode::Routine,
+            0,
         );
         assert!(
             matches!(d, ReuseDecision::Recheck { .. }),
