@@ -55,7 +55,7 @@
 - [x] 7.1 运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`，保留完整命令、版本、退出码和汇总结果，任何失败不得勾选。（独立验收新增 6 项失败后重开；项目方 2026-11-27 独立复跑：FMT=0、CLIPPY=0、TEST=152 passed/0 failed，rustc 1.100.0，8 项修复复核后再跑仍绿）
 - [x] 7.2 独立重放全部 SSE fixtures 和 E2E，并扫描工作区日志、测试输出和审计事件；以原始秘密零出现、工具实际输入正确、上游请求无原始秘密为完成判据。（项目方 2026-11-27 独立重放：`cargo test --workspace` 覆盖 e2e/e2e_gap/leak_scan/mutation/data_governance；serve 联调独立复跑 `mini_upstream` + `serve` + POST：上游请求 1 次、body 仅见 `[[MASK:PHONE:MGPLEYXL]]` 等占位符、三项原值零命中、客户端回填明文成功）
 - [x] 7.3 完成需求追踪矩阵和实施报告，逐项链接测试证据、列出未实现非目标与已知限制；以六个 capability 的所有 Scenario 均有通过证据或明确阻塞原因作为交付判据。
-- [ ] 7.4 将变更提交给项目方独立验收，不在实施侧自行 archive；以交付 commit、工作区状态、测试命令和变异负对照清单可供复核为完成判据。
+- [x] 7.4 将变更提交给项目方独立验收，不在实施侧自行 archive；以交付 commit、工作区状态、测试命令和变异负对照清单可供复核为完成判据。（2026-11-27 交付 commit `2d337e7`，工作区干净；门禁计数与变异清单见 `acceptance.md` §6 与本文件 8.x。归档结论仍由项目方出具，实施侧未 archive）
 
 ## 8. 独立验收阻塞项修复（Loomy）
 
