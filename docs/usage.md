@@ -138,6 +138,28 @@ $env:LDM_CREDENTIALS = '{"credentials":[...]}'
 - 鉴权槽仍只下发 `cred/...`；目标或受众不匹配时保留占位符并记 `ToolRejected`；
 - 实测（2026-11-27）：非流式两轮与流式两轮均通过，上游零明文（见实施报告 §4.4）。
 
+### 2.4 占位符不能跨请求复用（接入方须知）
+
+占位符只在**生成它的那个请求**内有效。把 `[[MASK:PHONE:XXXXXXXX]]` 复制到下一次输入、
+或让客户端把未回填成功的响应原文存进对话历史，都会让下一轮请求被拒：
+
+```text
+HTTP 422 Blocked
+{"error":{"code":"vault_miss"}}
+```
+
+这是 `masking-core` 规格要求的行为（未知占位符不得静默交给执行器），不是故障。
+但 422 对 OpenAI/Anthropic SDK 都是硬错误，重试无效，只能开新会话。
+
+给使用者的三条：
+
+- 不要手工复制粘贴占位符；要复测就重新输入真值。
+- 选中转客户端时确认它把**回填后的响应**写进历史，而不是原始 SSE 文本。
+- 一个会话里出现 `vault_miss` 后，该会话的后续请求都会失败，需要重开。
+
+实测（2026-11-27）：真值输入 → 200 且回填成 `13800138000`；同一进程内用刚生成的占位符
+再发一次 → 422 `vault_miss`。见 `tools/agent-interop/REVIEW-codebuddy-cli.md`。
+
 ## 3. CLI 工具箱
 
 ```powershell
@@ -182,4 +204,4 @@ cargo run -q -p ldm-cli -- roundtrip --file fixtures\requests\basic_pii.json    
 
 ## 5. 未包含（首发 Non-Goals，须另开 change）
 
-OpenAI Responses API、Anthropic codec、独立 MCP 中间件、Redis/持久化 vault、NER、FedPII（合规闸门未通过，保持受阻）。
+OpenAI Responses API、Gemini / Bedrock codec、独立 MCP 中间件、Redis/持久化 vault、NER、FedPII（合规闸门未通过，保持受阻）。

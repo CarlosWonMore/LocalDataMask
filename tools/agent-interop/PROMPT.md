@@ -134,6 +134,10 @@ blocking: <一句话>
 接着做接入验证。背景：本地隐私代理 LocalDataMask 在 `http://127.0.0.1:8788`，
 上游录制器在 `http://127.0.0.1:8443`。你现在的配置应该已经指向代理了。
 
+**先说一条禁令**：整个验证过程里，不要把 `[[MASK:...]]` 这种占位符粘贴进对话框。
+占位符只在生成它的那个请求里有效，换个请求再发过去会被代理拒掉（`422 vault_miss`），
+而且这是规格要求的安全行为，不是故障。要测就测真值，不要测占位符。
+
 按顺序做四件事，每件都要给命令和输出。
 
 ### 1. 证明你确实在走代理
@@ -203,15 +207,20 @@ blocking: <一句话，PASS 写 none>
 
 | Agent | 已确认的情况 | 预期 |
 | --- | --- | --- |
+| codebuddy cli | 2.187.0 **已接入成功**。它不是靠环境变量，而是 `~/.codebuddy/models.json` 里加一条自定义模型（`url` 必须填完整 `/v1/chat/completions`），再把 `settings.json` 顶层 `"model"` 指过去。详见 `RESULT-codebuddy-cli.md` 与 `REVIEW-codebuddy-cli.md` | PASS |
 | opencode | v2.2.6 的 schema 是 `providers`（复数）+ `package` + `settings.baseURL`，不是 v1 的 `provider` + `npm`。改成新 schema 后路由能建立，但对已知正常的最小 OpenAI 服务仍报 `Model unavailable`，服务端零请求 | 大概率 BLOCKED，客户端侧问题 |
-| codebuddy cli | 二进制里没有 `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 之类的端点变量，走自家网关 | 大概率 BLOCKED |
 | copilot cli | GitHub 托管，通常不允许改端点 | 待验证 |
 | vs code | 本身不是 Agent。取决于装了哪个扩展：Cline / Roo Code / Continue 可配 OpenAI 兼容端点，Copilot Chat 不行 | 先确认扩展名 |
-| codebuddy cn | 未验证 | 让 Agent 自己报 |
+| codebuddy cn | 未验证。同厂，可能和 codebuddy cli 共用 `~/.codebuddy/models.json`，值得先查这个文件 | 让 Agent 自己报 |
 | workbuddy | 未验证 | 让 Agent 自己报 |
 | zcode | 未验证 | 让 Agent 自己报 |
 | dsh | 未验证 | 让 Agent 自己报 |
 | Loomy | 未验证 | 让 Agent 自己报 |
+
+**一条方法论教训**：codebuddy cli 曾被判成「大概率 BLOCKED」，理由是其二进制里没有
+`ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 之类的端点变量。这个判断是错的——它用配置文件
+驱动，不用环境变量。**探测能力时不能只 grep 环境变量，用户的配置文件（models.json /
+settings.json / config.toml）才是主要入口。**
 
 补一句：`~/.config/opencode/opencode.json` 里有明文 JIRA 密码，测试时注意别让 Agent 读出来贴到对话里。
 
