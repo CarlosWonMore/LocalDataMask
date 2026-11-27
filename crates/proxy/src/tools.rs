@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ldm_codec::json_span::{apply_patches, escape_json, parse, Node, RawPatch};
-use ldm_codec::openai;
+use ldm_codec::protocol::{self, ArgsCarrier, Protocol, SseDelta};
 use ldm_codec::sse::{rewrite_payload, SseAssembler, SseEvent};
 use ldm_core::audit::{AuditAction, AuditEvent, AuditSink};
 use ldm_core::error::MaskError;
@@ -208,7 +208,7 @@ impl Engine {
         body: &[u8],
         audit: &dyn AuditSink,
     ) -> Result<ResponseOutcome, MaskError> {
-        self.process_response_json_with(snap, body, audit, None)
+        self.process_response_json_with(snap, body, audit, None, Protocol::OpenAi)
     }
 
     /// 非流式响应处理。传入 `client_restore` 时（客户端为唯一执行者），
@@ -219,6 +219,7 @@ impl Engine {
         body: &[u8],
         audit: &dyn AuditSink,
         client_restore: Option<&ClientArgsRestorer<'_>>,
+        protocol: Protocol,
     ) -> Result<ResponseOutcome, MaskError> {
         let root = parse(body)?;
         let mut patches: Vec<RawPatch> = Vec::new();
@@ -227,7 +228,7 @@ impl Engine {
             deny_secrets: true,
         };
         let mut tokens_restored = 0usize;
-        for block in openai::response_text_blocks(&root) {
+        for block in protocol::response_text_blocks(protocol, &root) {
             let (_new, mp) = rehydrate_patches(block.decoded, &resolver)?;
             tokens_restored += mp.len();
             for p in mp {
@@ -245,16 +246,12 @@ impl Engine {
         }
         // 客户端执行模式：同一响应体内把工具参数恢复为可执行形态（唯一执行者出口）。
         if let Some(restorer) = client_restore {
-            for tc in openai::tool_calls_nodes(&root) {
-                let name = tc
-                    .get("function")
-                    .and_then(|f| f.get("name"))
-                    .map(|n| n.decoded.clone())
-                    .unwrap_or_default();
-                let Some(args) = tc.get("function").and_then(|f| f.get("arguments")) else {
+            for view in protocol::tool_calls(protocol, &root) {
+                let name = view.name.unwrap_or_default();
+                let Some(ArgsCarrier::JsonString(args)) = view.args else {
                     continue;
                 };
-                match restorer.restore(&name, &args.decoded) {
+                match restorer.restore(name, &args.decoded) {
                     Ok(restored) => patches.push(RawPatch {
                         start: args.inner.0,
                         end: args.inner.1,
@@ -290,34 +287,25 @@ impl Engine {
         let forwarded = apply_patches(body, patches)?;
         Ok(ResponseOutcome {
             forwarded,
-            calls: collect_calls(&root),
+            calls: collect_calls(protocol, &root),
         })
     }
 }
 
-fn collect_calls(root: &Node<'_>) -> Vec<CompletedCall> {
+fn collect_calls(protocol: Protocol, root: &Node<'_>) -> Vec<CompletedCall> {
     let mut calls = Vec::new();
-    for (i, tc) in openai::tool_calls_nodes(root).into_iter().enumerate() {
-        let id = tc.get("id").map(|n| n.decoded.clone()).unwrap_or_default();
-        let name = tc
-            .get("function")
-            .and_then(|f| f.get("name"))
-            .map(|n| n.decoded.clone())
-            .unwrap_or_default();
-        let args = tc
-            .get("function")
-            .and_then(|f| f.get("arguments"))
-            .map(|n| n.decoded.clone())
-            .unwrap_or_default();
-        let index = tc
-            .get("index")
-            .and_then(|n| n.decoded.parse::<u64>().ok())
-            .unwrap_or(i as u64);
+    for view in protocol::tool_calls(protocol, root) {
+        let id = view.call_id.map(|n| n.decoded.clone()).unwrap_or_default();
+        let name = view.name.unwrap_or_default().to_string();
+        let args = match view.args {
+            Some(ArgsCarrier::JsonString(n)) => n.decoded.clone(),
+            Some(ArgsCarrier::Object(_)) | None => String::new(),
+        };
         calls.push(CompletedCall {
             call_id: id,
             name,
             arguments_masked: args,
-            index,
+            index: view.index,
         });
     }
     calls
@@ -343,6 +331,8 @@ pub struct StreamTransformer<'a> {
     error: Option<MaskError>,
     /// 客户端执行模式下的参数恢复器：合成 delta 必须携带可执行参数（tasks 8.2）。
     client_restore: Option<&'a ClientArgsRestorer<'a>>,
+    /// 本流的线上协议；合成帧与 delta 识别均由分派层按它产出。
+    protocol: Protocol,
 }
 
 #[derive(Debug, Default)]
@@ -362,6 +352,15 @@ impl<'a> StreamTransformer<'a> {
         resolver: &'a TextRestore<'a>,
         client_restore: Option<&'a ClientArgsRestorer<'a>>,
     ) -> Self {
+        Self::with_protocol(resolver, client_restore, Protocol::OpenAi)
+    }
+
+    /// 指定协议（阶段 1 仅 `OpenAi` 路径被 serve 使用）。
+    pub fn with_protocol(
+        resolver: &'a TextRestore<'a>,
+        client_restore: Option<&'a ClientArgsRestorer<'a>>,
+        protocol: Protocol,
+    ) -> Self {
         Self {
             asm: SseAssembler::new(),
             text: Some(StreamingRehydrator::new(resolver)),
@@ -372,6 +371,7 @@ impl<'a> StreamTransformer<'a> {
             out: Vec::new(),
             error: None,
             client_restore,
+            protocol,
         }
     }
 
@@ -390,9 +390,11 @@ impl<'a> StreamTransformer<'a> {
         }
         let residual = self.text.take().map(|t| t.finish());
         match residual {
-            Some(Ok(rest)) if !rest.is_empty() => {
-                self.out.push(synth_text_delta(&self.first_id, &rest))
-            }
+            Some(Ok(rest)) if !rest.is_empty() => self.out.push(protocol::synth_text_delta(
+                self.protocol,
+                self.first_id.as_deref(),
+                &rest,
+            )),
             Some(Ok(_)) => {}
             Some(Err(e)) => self.fail(e),
             None => {}
@@ -401,8 +403,9 @@ impl<'a> StreamTransformer<'a> {
         let mut pending: Vec<Vec<u8>> = Vec::new();
         for (idx, c) in &self.calls {
             match self.client_restore {
-                None => pending.push(synth_tool_delta(
-                    &self.first_id,
+                None => pending.push(protocol::synth_tool_delta(
+                    self.protocol,
+                    self.first_id.as_deref(),
                     *idx,
                     &c.id,
                     &c.name,
@@ -411,8 +414,9 @@ impl<'a> StreamTransformer<'a> {
                 Some(r) => {
                     let masked = String::from_utf8_lossy(&c.args).into_owned();
                     match r.restore(&c.name, &masked) {
-                        Ok(restored) => pending.push(synth_tool_delta(
-                            &self.first_id,
+                        Ok(restored) => pending.push(protocol::synth_tool_delta(
+                            self.protocol,
+                            self.first_id.as_deref(),
                             *idx,
                             &c.id,
                             &c.name,
@@ -476,31 +480,22 @@ impl<'a> StreamTransformer<'a> {
             self.first_id = root.get("id").map(|n| n.decoded.clone());
         }
 
-        let has_tool_delta = choices_have_tool_calls(&root);
-        let is_finish = openai::finish_reasons(&root).contains(&"tool_calls");
+        let is_finish = protocol::finish_reasons(self.protocol, &root).contains(&"tool_calls");
 
-        if has_tool_delta {
+        // 分派层判定本事件是工具参数增量还是文本/其它；文本分支仍按 choices
+        // 逐个 content 回填，保持多 choice 与未知字段的既有字节行为。
+        if let SseDelta::ToolArgs(frags) = protocol::sse_delta(self.protocol, &root) {
             // 残片按 index 独立累积，事件整体持有（3.4 不提前执行/不串参数）
-            for tc in delta_tool_call_nodes(&root) {
-                let idx = tc
-                    .get("index")
-                    .and_then(|n| n.decoded.parse::<u64>().ok())
-                    .unwrap_or(self.calls.len() as u64);
-                let buf = self.calls.entry(idx).or_default();
-                if let Some(id) = tc.get("id") {
-                    if !id.decoded.is_empty() {
-                        buf.id = id.decoded.clone();
-                    }
+            for frag in frags {
+                let buf = self.calls.entry(frag.index).or_default();
+                if let Some(id) = frag.call_id {
+                    buf.id = id.to_string();
                 }
-                if let Some(f) = tc.get("function") {
-                    if let Some(nm) = f.get("name") {
-                        if !nm.decoded.is_empty() {
-                            buf.name = nm.decoded.clone();
-                        }
-                    }
-                    if let Some(arg) = f.get("arguments") {
-                        buf.args.extend_from_slice(arg.decoded.as_bytes());
-                    }
+                if let Some(nm) = frag.name {
+                    buf.name = nm.to_string();
+                }
+                if let Some(arg) = frag.args {
+                    buf.args.extend_from_slice(arg.decoded.as_bytes());
                 }
             }
             if is_finish {
@@ -557,91 +552,12 @@ impl<'a> StreamTransformer<'a> {
 
     fn fail(&mut self, e: MaskError) {
         if self.error.is_none() {
-            self.out
-                .push(format!("data: {}\n\n", sse_error_json(e.code())).into_bytes());
+            self.out.push(
+                format!("data: {}\n\n", protocol::sse_error(self.protocol, e.code())).into_bytes(),
+            );
             self.error = Some(e);
         }
     }
-}
-
-fn choices_have_tool_calls(root: &Node<'_>) -> bool {
-    !delta_tool_call_nodes(root).is_empty()
-}
-
-fn delta_tool_call_nodes<'a>(root: &'a Node<'a>) -> Vec<&'a Node<'a>> {
-    let mut out = Vec::new();
-    if let Some(choices) = root.get("choices") {
-        for ch in &choices.items {
-            if let Some(tcs) = ch.get("delta").and_then(|d| d.get("tool_calls")) {
-                for tc in &tcs.items {
-                    out.push(tc);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn sse_error_json(code: &str) -> String {
-    format!("{{\"error\":{{\"code\":\"{code}\"}}}}")
-}
-
-fn synth_text_delta(id: &Option<String>, text: &str) -> Vec<u8> {
-    let mut envelope = serde_json::Map::new();
-    if let Some(i) = id {
-        envelope.insert("id".into(), Value::String(i.clone()));
-    }
-    envelope.insert(
-        "object".into(),
-        Value::String("chat.completion.chunk".into()),
-    );
-    envelope.insert(
-        "choices".into(),
-        Value::Array(vec![
-            serde_json::json!({"index": 0, "delta": {"content": text}}),
-        ]),
-    );
-    format!(
-        "data: {}\n\n",
-        serde_json::to_string(&Value::Object(envelope)).unwrap_or_default()
-    )
-    .into_bytes()
-}
-
-fn synth_tool_delta(
-    id: &Option<String>,
-    idx: u64,
-    call_id: &str,
-    name: &str,
-    args: &[u8],
-) -> Vec<u8> {
-    let id_label = Value::String(call_id.to_string());
-    let args_text = String::from_utf8_lossy(args).into_owned();
-    let mut envelope = serde_json::Map::new();
-    if let Some(i) = id {
-        envelope.insert("id".into(), Value::String(i.clone()));
-    }
-    envelope.insert(
-        "object".into(),
-        Value::String("chat.completion.chunk".into()),
-    );
-    envelope.insert(
-        "choices".into(),
-        Value::Array(vec![serde_json::json!({
-            "index": 0,
-            "delta": { "tool_calls": [{
-                "index": idx,
-                "id": id_label,
-                "type": "function",
-                "function": { "name": name, "arguments": args_text }
-            }] }
-        })]),
-    );
-    format!(
-        "data: {}\n\n",
-        serde_json::to_string(&Value::Object(envelope)).unwrap_or_default()
-    )
-    .into_bytes()
 }
 
 // ---------------------------------------------------------------- 字段策略与执行
@@ -963,8 +879,13 @@ impl Engine {
                     } else {
                         None
                     };
-                    let outcome =
-                        self.process_response_json_with(&snap, &resp, audit, client_restore)?;
+                    let outcome = self.process_response_json_with(
+                        &snap,
+                        &resp,
+                        audit,
+                        client_restore,
+                        ctx.protocol,
+                    )?;
                     client_bytes.extend_from_slice(&outcome.forwarded);
                     outcome.calls
                 }
@@ -989,7 +910,8 @@ impl Engine {
                     } else {
                         None
                     };
-                    let mut st = StreamTransformer::with_client_restore(&resolver, client_restore);
+                    let mut st =
+                        StreamTransformer::with_protocol(&resolver, client_restore, ctx.protocol);
                     for bytes in chunks {
                         st.feed(&bytes);
                         if st.error.is_some() {

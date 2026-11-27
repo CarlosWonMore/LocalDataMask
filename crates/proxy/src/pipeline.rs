@@ -6,7 +6,7 @@
 //! 工具定义与一切控制字段、鉴权头、缓存元数据不动（定义含秘密则配置拒绝）。
 
 use ldm_codec::json_span::{apply_patches, escape_json, parse, RawPatch};
-use ldm_codec::openai;
+use ldm_codec::protocol::{self, Protocol};
 use ldm_core::audit::{AuditAction, AuditEvent};
 use ldm_core::error::{DetectorVersions, MaskError};
 use ldm_core::model::BlockKind;
@@ -36,6 +36,8 @@ pub struct RequestCtx {
     pub correlation: String,
     pub session_alias: String,
     pub client_fpr: Option<String>,
+    /// 本请求的线上协议；阶段 1 恒为 `OpenAi`，serve 在阶段 2 按路径改写。
+    pub protocol: Protocol,
 }
 
 /// 工具调用的唯一执行者（tasks 8.1/8.2 语义闸门）。
@@ -156,6 +158,7 @@ impl Engine {
             correlation,
             session_alias: alias,
             client_fpr: None,
+            protocol: Protocol::OpenAi,
         }
     }
 
@@ -193,10 +196,10 @@ impl Engine {
         audit: &dyn ldm_core::audit::AuditSink,
     ) -> Result<Vec<u8>, MaskError> {
         let root = parse(body)?;
-        openai::ensure_request_shape(&root)?;
+        protocol::ensure_request_shape(ctx.protocol, &root)?;
 
         // 1) 工具定义凭据闸门（tool-calling §工具定义默认不进入普通脱敏）
-        for s in openai::tool_definition_strings(&root) {
+        for s in protocol::tool_definition_strings(ctx.protocol, &root) {
             let view = NormalizedView::build(s);
             let hits = ldm_detector::detect(&view, &ldm_detector::DetectOptions::default());
             if hits.iter().any(|e| e.kind == EntityType::Credential) {
@@ -211,7 +214,7 @@ impl Engine {
             }
         }
 
-        let blocks = openai::request_blocks(&root);
+        let blocks = protocol::request_blocks(ctx.protocol, &root);
         let trusted = ctx.state.is_trusted();
         let mut patches: Vec<RawPatch> = Vec::new();
         let mut masked_total = 0usize;
