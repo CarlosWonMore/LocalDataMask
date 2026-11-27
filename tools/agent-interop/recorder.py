@@ -87,10 +87,85 @@ def sse(event: str, obj: dict) -> bytes:
     return f"event: {event}\ndata: {json.dumps(obj, ensure_ascii=False)}\n\n".encode()
 
 
+def has_tool_result(body: str) -> bool:
+    """判断这是不是工具执行后的回传轮次（避免脚本化工具调用无限循环）。"""
+    return '"tool_call_id"' in body or '"role":"tool"' in body or '"role": "tool"' in body
+
+
+def tool_call_response(tool: str, path: str, token: str, stream: bool) -> tuple[str, bytes]:
+    """让客户端去写一个文件，内容就是占位符。代理若把参数恢复对了，落盘就是真值。"""
+    args = json.dumps({"file_path": path, "content": token}, ensure_ascii=False)
+    call = {"id": "call_scripted", "type": "function",
+            "function": {"name": tool, "arguments": args}}
+
+    if not stream:
+        payload = {
+            "id": "chatcmpl-scripted", "object": "chat.completion", "model": "scripted-mini",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": None,
+                                                 "tool_calls": [call]},
+                         "finish_reason": "tool_calls"}],
+        }
+        return "application/json", json.dumps(payload, ensure_ascii=False).encode()
+
+    def chunk(delta: dict, finish) -> bytes:
+        return b"data: " + json.dumps({
+            "id": "chatcmpl-scripted", "object": "chat.completion.chunk", "model": "scripted-mini",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }, ensure_ascii=False).encode() + b"\n\n"
+
+    frames = [
+        chunk({"role": "assistant", "tool_calls": [
+            {"index": 0, "id": "call_scripted", "type": "function",
+             "function": {"name": tool, "arguments": ""}}]}, None),
+        chunk({"tool_calls": [{"index": 0, "function": {"arguments": args}}]}, None),
+        chunk({}, "tool_calls"),
+        b"data: [DONE]\n\n",
+    ]
+    return "text/event-stream", b"".join(frames)
+
+
+def text_response(text: str, stream: bool) -> tuple[str, bytes]:
+    if not stream:
+        payload = {
+            "id": "chatcmpl-scripted", "object": "chat.completion", "model": "scripted-mini",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                         "finish_reason": "stop"}],
+        }
+        return "application/json", json.dumps(payload, ensure_ascii=False).encode()
+
+    def chunk(delta: dict, finish) -> bytes:
+        return b"data: " + json.dumps({
+            "id": "chatcmpl-scripted", "object": "chat.completion.chunk", "model": "scripted-mini",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }, ensure_ascii=False).encode() + b"\n\n"
+
+    head = len(text) // 2 or 1
+    return "text/event-stream", b"".join([
+        chunk({"role": "assistant", "content": text[:head]}, None),
+        chunk({"content": text[head:]}, None),
+        chunk({}, "stop"),
+        b"data: [DONE]\n\n",
+    ])
+
+
 def scripted_response(body: str, is_anthropic: bool, stream: bool) -> tuple[str, bytes]:
     """回显第一个占位符：脱敏对了上游才有占位符可回显，回填对了客户端才看到真值。"""
     masks = MASK_RE.findall(body)
     echo = f"echo {masks[0]}" if masks else "echo (no mask in request)"
+
+    if OPTS.scripted_write:
+        if is_anthropic:
+            return text_response("scripted_write 暂只支持 OpenAI 路径", False)
+        trigger = OPTS.tool_trigger
+        if trigger and trigger not in body:
+            # 不是目标请求（例如客户端的后台建议/摘要调用），照常回文本，别塞工具调用
+            return text_response(echo, stream)
+        if has_tool_result(body):
+            # 工具已执行完，给一句终止文本收尾
+            return text_response(f"已写入 {OPTS.scripted_write}", stream)
+        token = masks[0] if masks else "[[MASK:PHONE:AAAAAAAA]]"
+        return tool_call_response(OPTS.scripted_tool, OPTS.scripted_write, token, stream)
+
     model = "scripted-mini"
     try:
         model = json.loads(body).get("model", model)
@@ -223,6 +298,14 @@ def main() -> int:
                     help="scripted 或 https://host（不带 /v1）")
     ap.add_argument("--watch", action="append", default=[],
                     help="要在上游请求体里搜的测试明文，可重复")
+    ap.add_argument("--scripted-write", default="",
+                    help="脚本化工具调用模式：第一轮返回一次 Write 调用（内容为占位符），"
+                         "收到工具结果后回终止文本。值为要写入的文件路径")
+    ap.add_argument("--scripted-tool", default="Write",
+                    help="配合 --scripted-write 的工具名（默认 Write）")
+    ap.add_argument("--tool-trigger", default="",
+                    help="只有请求体含这个子串时才返回工具调用，用于避开后台建议/摘要调用；"
+                         "留空表示对所有权请求生效")
     ap.add_argument("--timeout", type=int, default=120)
     OPTS = ap.parse_args()
     if not OPTS.watch:
@@ -234,6 +317,9 @@ def main() -> int:
     srv = ThreadingHTTPServer((addr or "127.0.0.1", int(port)), Handler)
     print(f"recorder on http://{OPTS.listen} -> {OPTS.target}", flush=True)
     print(f"watch values: {OPTS.watch}", flush=True)
+    if OPTS.scripted_write:
+        print(f"tool mode: 第一轮返回 {OPTS.scripted_tool}(content=占位符) -> "
+              f"{OPTS.scripted_write}，收到工具结果后回终止文本", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

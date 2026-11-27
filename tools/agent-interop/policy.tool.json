@@ -1,0 +1,9 @@
+{
+  "tools": {
+    "Write": {
+      "fields": {
+        "content": "pii"
+      }
+    }
+  }
+}
