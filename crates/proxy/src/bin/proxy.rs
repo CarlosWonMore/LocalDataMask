@@ -264,13 +264,6 @@ fn run_serve(args: &[String]) {
             req_seq.set(n);
             let want_stream = req.body.windows(14).any(|w| w == br#""stream": true"#)
                 || req.body.windows(13).any(|w| w == br#""stream":true"#);
-            // 阶段 2 只做 Anthropic 非流式；流式请求直接 400，不进入引擎。
-            if let Some((status, body)) =
-                ldm_proxy::route::streaming_not_supported(protocol, want_stream)
-            {
-                let _ = http::write_response(stream, status, "Bad Request", &body);
-                return;
-            }
             let auth_name = ldm_proxy::route::auth_header_name(protocol);
             let mut headers_lower: Vec<(String, String)> = req.headers.clone();
             headers_lower

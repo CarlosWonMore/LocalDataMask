@@ -8,7 +8,7 @@ use ldm_codec::protocol::{ensure_request_shape, Protocol};
 use ldm_core::audit::AuditAction;
 use ldm_core::error::MaskError;
 use ldm_core::placeholder::find_placeholders;
-use ldm_proxy::tools::{Snapshot, StreamTransformer, TextRestore};
+use ldm_proxy::tools::{ClientArgsRestorer, Snapshot, StreamTransformer, TextRestore};
 
 use crate::harness::Harness;
 
@@ -309,17 +309,32 @@ fn a7_missing_max_tokens_rejected() {
 // ---------------- A8 ----------------
 
 #[test]
-fn a8_anthropic_streaming_not_supported() {
-    let (status, body) = ldm_proxy::route::streaming_not_supported(Protocol::Anthropic, true)
-        .expect("Anthropic 流式请求必须被拒绝");
-    assert_eq!(status, 400, "Anthropic 流式请求必须是 400");
-    assert_eq!(
-        body,
-        br#"{"type":"error","error":{"type":"invalid_request_error","message":"streaming_not_supported"}}"#
-            .to_vec()
+fn a8_anthropic_streaming_enters_stream_path() {
+    // 阶段 3：不再有 400 短路，`stream:true` 必须进入流式变换路径并逐帧下发。
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "a8");
+    let body = br#"{"model":"claude-synthetic","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    h.push_script(mock_llm::Script::Stream {
+        events: vec![
+            r#"{"type":"message_start","message":{"id":"msg_a8","type":"message","role":"assistant","content":[]}}"#.into(),
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#.into(),
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}"#.into(),
+            r#"{"type":"content_block_stop","index":0}"#.into(),
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#.into(),
+            r#"{"type":"message_stop"}"#.into(),
+        ],
+        split: mock_llm::SplitPattern::Every(7),
+    });
+    let client = h
+        .chat(&ctx, body, true)
+        .expect("stream:true 必须进入流式路径，不得再被 400 短路");
+    let text = String::from_utf8_lossy(&client).into_owned();
+    assert!(text.contains("\"type\":\"text_delta\""), "{text}");
+    assert!(text.contains("你好"), "文本必须透传: {text}");
+    assert!(
+        !text.contains("streaming_not_supported"),
+        "不得再出现阶段 2 的 400 错误体: {text}"
     );
-    assert!(ldm_proxy::route::streaming_not_supported(Protocol::OpenAi, true).is_none());
-    assert!(ldm_proxy::route::streaming_not_supported(Protocol::Anthropic, false).is_none());
 
     assert_eq!(
         ldm_proxy::route::protocol_for_path("/v1/messages"),
@@ -354,5 +369,309 @@ fn p3_missing_index_falls_back_to_accumulated_count() {
     assert_eq!(
         first.arguments_masked, "{\"a\":",
         "不得把无 index 片段并入 call 0"
+    );
+}
+
+// ---------------- 阶段 3：Anthropic SSE ----------------
+
+fn sse_fixture(name: &str) -> String {
+    std::fs::read_to_string(format!("../../fixtures/sse/{name}")).unwrap()
+}
+
+/// `[[MASK:PHONE:ABCDEFGH]]` -> `ABCDEFGH`
+fn token_id(placeholder: &str) -> String {
+    placeholder
+        .trim_start_matches("[[MASK:")
+        .trim_end_matches("]]")
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn frames(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .split("\n\n")
+        .filter(|f| !f.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn payload(frame: &str) -> serde_json::Value {
+    let data = frame
+        .lines()
+        .find_map(|l| l.strip_prefix("data:").map(str::trim_start))
+        .expect("frame has data line");
+    serde_json::from_str(data).expect("frame data is json")
+}
+
+/// 掩码一份含两个手机号的请求，返回（token1, token2）。
+fn two_phone_tokens(h: &Harness, ctx: &ldm_proxy::RequestCtx) -> (String, String) {
+    let body = br#"{"model":"claude-synthetic","max_tokens":32,"messages":[{"role":"user","content":"13800000001, 13800000002"}]}"#;
+    let masked = mask(h, ctx, body);
+    let toks = tokens(&masked);
+    assert_eq!(toks.len(), 2, "两个号码必须各得一个 token: {toks:?}");
+    (toks[0].clone(), toks[1].clone())
+}
+
+#[test]
+fn s1_anthropic_text_delta_restores_split_placeholder() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "s1");
+    let body = br#"{"model":"claude-synthetic","max_tokens":32,"messages":[{"role":"user","content":"13800000001"}]}"#;
+    let masked = mask(&h, &ctx, body);
+    let tok = phone_token(&masked);
+    let wire = sse_fixture("anthropic_text.sse").replace("AAAAAAAA", &token_id(&tok));
+
+    let snap = h.engine.borrow().snapshot(&ctx);
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, None, Protocol::Anthropic);
+    for piece in wire.as_bytes().chunks(7) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_none(), "文本流不得报错");
+    let out_bytes = part.bytes.concat();
+    let out = String::from_utf8_lossy(&out_bytes).into_owned();
+    assert!(out.contains("13800000001"), "跨帧占位符必须回填: {out}");
+    assert!(!out.contains("[[MASK:"), "不得残留占位符: {out}");
+    for f in frames(&out_bytes) {
+        assert!(f.starts_with("event: "), "帧缺 event 行: {f}");
+        assert!(f.contains("\ndata: "), "帧缺 data 行: {f}");
+    }
+}
+
+#[test]
+fn s2_two_tool_calls_accumulate_independently_in_index_order() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "s2");
+    let (ta, tb) = two_phone_tokens(&h, &ctx);
+    let wire = sse_fixture("anthropic_tools.sse")
+        .replace("AAAAAAAA", &token_id(&ta))
+        .replace("BBBBBBBB", &token_id(&tb));
+
+    let snap = h.engine.borrow().snapshot(&ctx);
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, None, Protocol::Anthropic);
+    for piece in wire.as_bytes().chunks(5) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_none(), "工具流不得报错");
+    let out = part.bytes.concat();
+    let fs = frames(&out);
+
+    let mut starts: Vec<(u64, String)> = Vec::new();
+    let mut deltas: Vec<(u64, String)> = Vec::new();
+    for f in &fs {
+        let v = payload(f);
+        if v["type"] == "content_block_start" && v["content_block"]["type"] == "tool_use" {
+            assert!(f.starts_with("event: content_block_start"), "{f}");
+            starts.push((
+                v["index"].as_u64().unwrap(),
+                v["content_block"]["id"].as_str().unwrap().to_string(),
+            ));
+        }
+        if v["type"] == "content_block_delta" && v["delta"]["type"] == "input_json_delta" {
+            assert!(f.starts_with("event: content_block_delta"), "{f}");
+            deltas.push((
+                v["index"].as_u64().unwrap(),
+                v["delta"]["partial_json"].as_str().unwrap().to_string(),
+            ));
+        }
+    }
+    assert_eq!(
+        starts,
+        vec![
+            (1, "toolu_syn_01".to_string()),
+            (2, "toolu_syn_02".to_string())
+        ],
+        "合成 start 帧必须按 index 升序"
+    );
+    assert_eq!(deltas.len(), 2, "每个调用只合成一条完整参数 delta");
+    let d1 = deltas.iter().find(|(i, _)| *i == 1).unwrap().1.clone();
+    let d2 = deltas.iter().find(|(i, _)| *i == 2).unwrap().1.clone();
+    assert!(
+        d1.contains(&token_id(&ta)) && !d1.contains(&token_id(&tb)),
+        "index 1 参数串了: {d1}"
+    );
+    assert!(
+        d2.contains(&token_id(&tb)) && !d2.contains(&token_id(&ta)),
+        "index 2 参数串了: {d2}"
+    );
+}
+
+#[test]
+fn s3_synth_partial_json_parses_to_restored_executable_args() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "s3");
+    let (ta, tb) = two_phone_tokens(&h, &ctx);
+    let wire = sse_fixture("anthropic_tools.sse")
+        .replace("AAAAAAAA", &token_id(&ta))
+        .replace("BBBBBBBB", &token_id(&tb));
+
+    let snap = h.engine.borrow().snapshot(&ctx);
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    let audit = ldm_core::audit::VecAuditSink::new();
+    let schemas = std::collections::HashMap::new();
+    let restorer = ClientArgsRestorer {
+        ctx: &ctx,
+        policies: &h.policies,
+        schemas: &schemas,
+        snap: &snap,
+        registry: &h.registry,
+        audit: &audit,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, Some(&restorer), Protocol::Anthropic);
+    for piece in wire.as_bytes().chunks(9) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_none(), "参数恢复不得失败");
+    let fs = frames(&part.bytes.concat());
+
+    let mut args: Vec<(u64, serde_json::Value)> = Vec::new();
+    for f in &fs {
+        let v = payload(f);
+        if v["type"] == "content_block_delta" && v["delta"]["type"] == "input_json_delta" {
+            let pj = v["delta"]["partial_json"].as_str().unwrap();
+            args.push((
+                v["index"].as_u64().unwrap(),
+                serde_json::from_str(pj).expect("partial_json 必须是完整合法 JSON"),
+            ));
+        }
+    }
+    let one = args.iter().find(|(i, _)| *i == 1).expect("index 1");
+    let two = args.iter().find(|(i, _)| *i == 2).expect("index 2");
+    assert_eq!(
+        one.1,
+        serde_json::json!({"receiver_phone": "13800000001"}),
+        "index 1 参数必须恢复为可执行形态"
+    );
+    assert_eq!(
+        two.1,
+        serde_json::json!({"phone": "13800000002"}),
+        "index 2 参数必须恢复为可执行形态"
+    );
+}
+
+#[test]
+fn s4_restore_failure_emits_anthropic_error_and_stops() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "s4");
+    let (ta, tb) = two_phone_tokens(&h, &ctx);
+    let wire = sse_fixture("anthropic_tools.sse")
+        .replace("AAAAAAAA", &token_id(&ta))
+        .replace("BBBBBBBB", &token_id(&tb));
+
+    let snap = h.engine.borrow().snapshot(&ctx);
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    // 空策略：任何占位符都命中 Forbidden -> 恢复失败（失败关闭）。
+    let empty = std::collections::HashMap::new();
+    let schemas = std::collections::HashMap::new();
+    let audit = ldm_core::audit::VecAuditSink::new();
+    let restorer = ClientArgsRestorer {
+        ctx: &ctx,
+        policies: &empty,
+        schemas: &schemas,
+        snap: &snap,
+        registry: &h.registry,
+        audit: &audit,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, Some(&restorer), Protocol::Anthropic);
+    for piece in wire.as_bytes().chunks(9) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_some(), "恢复失败必须报错并失败关闭");
+    let out = String::from_utf8_lossy(&part.bytes.concat()).into_owned();
+    assert!(
+        out.contains("event: error"),
+        "必须输出 Anthropic 错误帧: {out}"
+    );
+    assert!(out.contains("\"type\":\"error\""), "{out}");
+    assert!(
+        !out.contains("\"type\":\"content_block_start\""),
+        "错误帧之后不得再输出正常合成帧: {out}"
+    );
+    assert!(
+        !out.contains("\"type\":\"message_stop\""),
+        "错误帧之后不得再输出 message_stop: {out}"
+    );
+}
+
+#[test]
+fn s5_message_delta_and_stop_come_after_all_synth_frames() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "s5");
+    let (ta, tb) = two_phone_tokens(&h, &ctx);
+    let wire = sse_fixture("anthropic_tools.sse")
+        .replace("AAAAAAAA", &token_id(&ta))
+        .replace("BBBBBBBB", &token_id(&tb));
+
+    let snap = h.engine.borrow().snapshot(&ctx);
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, None, Protocol::Anthropic);
+    for piece in wire.as_bytes().chunks(6) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_none());
+    let out = String::from_utf8_lossy(&part.bytes.concat()).into_owned();
+    let last_block_stop = out
+        .rfind("\"type\":\"content_block_stop\"")
+        .expect("synth content_block_stop");
+    let message_delta = out
+        .find("\"type\":\"message_delta\"")
+        .expect("message_delta");
+    let message_stop = out.find("\"type\":\"message_stop\"").expect("message_stop");
+    assert!(
+        last_block_stop < message_delta,
+        "message_delta 必须晚于所有合成块: {out}"
+    );
+    assert!(
+        message_delta < message_stop,
+        "message_stop 必须在最后: {out}"
+    );
+}
+
+#[test]
+fn s6_plain_text_stream_is_byte_identical() {
+    let plain = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n\
+event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
+event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"你好，世界\"}}\n\n\
+event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\
+event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null}}\n\n\
+event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    let snap = Snapshot::default();
+    let resolver = TextRestore {
+        snap: &snap,
+        deny_secrets: true,
+    };
+    let mut st = StreamTransformer::with_protocol(&resolver, None, Protocol::Anthropic);
+    for piece in plain.as_bytes().chunks(5) {
+        st.feed(piece);
+    }
+    let part = st.finish();
+    assert!(part.error.is_none());
+    assert_eq!(
+        part.bytes.concat(),
+        plain.as_bytes(),
+        "无工具调用的纯文本流必须逐字节透传"
     );
 }

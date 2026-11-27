@@ -1,8 +1,7 @@
 //! 协议分派层。
 //!
 //! `Protocol::OpenAi` 分支逐条转调 `crate::openai::*`，行为与调用方直调完全一致；
-//! `Protocol::Anthropic` 分支转调 `crate::anthropic::*`（阶段 2 非流式），
-//! SSE 相关实现留给阶段 3。
+//! `Protocol::Anthropic` 分支转调 `crate::anthropic::*`（非流式视图 + SSE 事件识别）。
 
 use ldm_core::error::MaskError;
 use serde_json::Value;
@@ -31,8 +30,23 @@ pub struct ToolCallView<'a> {
 }
 
 pub enum SseDelta<'a> {
-    Text(&'a Node<'a>),
+    /// 文本增量。Anthropic 携带 `content_block.index`（合成残留文本时用）；
+    /// OpenAI 分支恒为 `None`，多 choice 的逐段回填仍由消费方完成。
+    Text {
+        index: Option<u64>,
+        node: &'a Node<'a>,
+    },
     ToolArgs(Vec<ToolArgFragment<'a>>),
+    /// Anthropic `content_block_start` 且 `content_block.type=tool_use`。
+    ToolBlockStart {
+        index: u64,
+        call_id: Option<&'a str>,
+        name: Option<&'a str>,
+    },
+    /// Anthropic `content_block_stop`（消费方按 index 判定是否属于工具块）。
+    ToolBlockStop {
+        index: u64,
+    },
     Other,
 }
 
@@ -140,18 +154,22 @@ pub fn sse_delta<'a>(p: Protocol, root: &'a Node<'a>) -> SseDelta<'a> {
                 for ch in &choices.items {
                     if let Some(c) = ch.get("delta").and_then(|d| d.get("content")) {
                         if c.kind == NodeKind::Str {
-                            return SseDelta::Text(c);
+                            return SseDelta::Text {
+                                index: None,
+                                node: c,
+                            };
                         }
                     }
                 }
             }
             SseDelta::Other
         }
-        Protocol::Anthropic => SseDelta::Other,
+        Protocol::Anthropic => crate::anthropic::sse_delta(root),
     }
 }
 
-pub fn synth_text_delta(p: Protocol, id: Option<&str>, text: &str) -> Vec<u8> {
+/// 文本 delta 帧。`index` 仅 Anthropic 使用（`content_block.index`），OpenAI 忽略。
+pub fn synth_text_delta(p: Protocol, index: u64, id: Option<&str>, text: &str) -> Vec<u8> {
     match p {
         Protocol::OpenAi => {
             let mut envelope = serde_json::Map::new();
@@ -174,7 +192,14 @@ pub fn synth_text_delta(p: Protocol, id: Option<&str>, text: &str) -> Vec<u8> {
             )
             .into_bytes()
         }
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => {
+            let escaped = String::from_utf8_lossy(&crate::json_span::escape_json(text.as_bytes()))
+                .into_owned();
+            format!(
+                "event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":{index},\"delta\":{{\"type\":\"text_delta\",\"text\":\"{escaped}\"}}}}\n\n"
+            )
+            .into_bytes()
+        }
     }
 }
 
@@ -216,14 +241,38 @@ pub fn synth_tool_delta(
             )
             .into_bytes()
         }
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => {
+            // Anthropic 工具块生命周期固定为 start -> delta -> stop，且参数只能一次性
+            // 给全（代理替换参数，不能边到边发）。三帧按序拼接，由 SSE 切分器再拆帧。
+            let id = if call_id.is_empty() {
+                format!("toolu_proxy_{index}")
+            } else {
+                call_id.to_string()
+            };
+            let id_lit = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".to_string());
+            let name_lit = serde_json::to_string(name).unwrap_or_else(|_| "\"\"".to_string());
+            let partial =
+                String::from_utf8_lossy(&crate::json_span::escape_json(args)).into_owned();
+            format!(
+                "event: content_block_start\n\
+data: {{\"type\":\"content_block_start\",\"index\":{index},\"content_block\":{{\"type\":\"tool_use\",\"id\":{id_lit},\"name\":{name_lit},\"input\":{{}}}}}}\n\n\
+event: content_block_delta\n\
+data: {{\"type\":\"content_block_delta\",\"index\":{index},\"delta\":{{\"type\":\"input_json_delta\",\"partial_json\":\"{partial}\"}}}}\n\n\
+event: content_block_stop\n\
+data: {{\"type\":\"content_block_stop\",\"index\":{index}}}\n\n"
+            )
+            .into_bytes()
+        }
     }
 }
 
+/// SSE 错误帧（含 `event:` 行与结尾空行），调用方直接写入输出流。
 pub fn sse_error(p: Protocol, code: &str) -> String {
     match p {
-        Protocol::OpenAi => format!("{{\"error\":{{\"code\":\"{code}\"}}}}"),
-        Protocol::Anthropic => String::new(),
+        Protocol::OpenAi => format!("data: {{\"error\":{{\"code\":\"{code}\"}}}}\n\n"),
+        Protocol::Anthropic => format!(
+            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"api_error\",\"message\":\"{code}\"}}}}\n\n"
+        ),
     }
 }
 

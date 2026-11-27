@@ -26,11 +26,12 @@
     { "path": "fixtures/requests/escaped_text.json", "purpose": "JSON 转义（引号/反斜杠/换行）与分组手机号（codec 3.1）" },
     { "path": "fixtures/requests/tool_number_literal.json", "purpose": "assistant 历史 tool_calls 数字字面量 + tools schema 定义（tool-calling 5.4）" },
     { "path": "fixtures/requests/credential_unregistered.json", "purpose": "未注册高置信度凭据 -> 阻断（credential-execution）" },
-    { "path": "fixtures/requests/credential_registered.json", "purpose": "已注册凭据 -> REF 占位符（credential-execution 5.2）" }
+    { "path": "fixtures/requests/credential_registered.json", "purpose": "已注册凭据 -> REF 占位符（credential-execution 5.2）" },
+    { "path": "fixtures/requests/anthropic_tool.json", "purpose": "Anthropic Messages 请求：system / tool_use.input / tool_result / input_schema（protocol-codec）" }
   ],
   "secrets": [
     { "value": "13800138000", "type": "phone", "files": ["fixtures/requests/basic_pii.json", "fixtures/requests/escaped_text.json"] },
-    { "value": "13800000001", "type": "phone", "files": ["fixtures/requests/tool_number_literal.json", "fixtures/requests/credential_registered.json"] },
+    { "value": "13800000001", "type": "phone", "files": ["fixtures/requests/tool_number_literal.json", "fixtures/requests/credential_registered.json", "fixtures/requests/anthropic_tool.json"] },
     { "value": "990101190101100109", "type": "idcard", "files": ["fixtures/requests/basic_pii.json"] },
     { "value": "9999000000000004", "type": "bankcard", "files": [] },
     { "value": "zhang.san@example.com", "type": "email", "files": ["fixtures/requests/basic_pii.json"] },

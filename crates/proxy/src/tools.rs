@@ -366,6 +366,13 @@ pub struct StreamTransformer<'a> {
     client_restore: Option<&'a ClientArgsRestorer<'a>>,
     /// 本流的线上协议；合成帧与 delta 识别均由分派层按它产出。
     protocol: Protocol,
+    /// Anthropic：index -> (id, name)，用于判定块归属与合成 start 帧。
+    tool_starts: BTreeMap<u64, (String, String)>,
+    /// Anthropic：`message_delta` / `message_stop` 在存在缓冲调用时暂存，
+    /// 必须等所有合成块之后再放行（否则序列非法）。
+    held_tail: Vec<Vec<u8>>,
+    /// Anthropic：文本块的 `content_block.index`（残留文本合成时复用）。
+    text_index: u64,
 }
 
 #[derive(Debug, Default)]
@@ -405,6 +412,9 @@ impl<'a> StreamTransformer<'a> {
             error: None,
             client_restore,
             protocol,
+            tool_starts: BTreeMap::new(),
+            held_tail: Vec::new(),
+            text_index: 0,
         }
     }
 
@@ -425,6 +435,7 @@ impl<'a> StreamTransformer<'a> {
         match residual {
             Some(Ok(rest)) if !rest.is_empty() => self.out.push(protocol::synth_text_delta(
                 self.protocol,
+                self.text_index,
                 self.first_id.as_deref(),
                 &rest,
             )),
@@ -432,43 +443,66 @@ impl<'a> StreamTransformer<'a> {
             Some(Err(e)) => self.fail(e),
             None => {}
         }
-        // 缓冲的工具调用：完整 args 一次性合法发出（不透传残片）
+        // 缓冲的工具调用：完整 args 一次性合法发出（不透传残片）。
+        // 先复制出待合成调用，避免迭代 `self.calls` 的同时可变借用 `self`（fail）。
+        let snapshot: Vec<(u64, String, String, Vec<u8>)> = self
+            .calls
+            .iter()
+            .map(|(idx, c)| (*idx, c.id.clone(), c.name.clone(), c.args.clone()))
+            .collect();
+        let restore = self.client_restore;
         let mut pending: Vec<Vec<u8>> = Vec::new();
-        for (idx, c) in &self.calls {
-            match self.client_restore {
+        let mut failed = self.error.is_some();
+        for (idx, call_id, name, args) in &snapshot {
+            if failed {
+                break;
+            }
+            match restore {
                 None => pending.push(protocol::synth_tool_delta(
                     self.protocol,
                     self.first_id.as_deref(),
                     *idx,
-                    &c.id,
-                    &c.name,
-                    &c.args,
+                    call_id,
+                    name,
+                    args,
                 )),
                 Some(r) => {
-                    let masked = String::from_utf8_lossy(&c.args).into_owned();
-                    match r.restore(&c.name, &masked) {
+                    let masked = String::from_utf8_lossy(args).into_owned();
+                    match r.restore(name, &masked) {
                         Ok(restored) => pending.push(protocol::synth_tool_delta(
                             self.protocol,
                             self.first_id.as_deref(),
                             *idx,
-                            &c.id,
-                            &c.name,
+                            call_id,
+                            name,
                             restored.as_bytes(),
                         )),
                         Err(e) => {
                             // 参数无法恢复/校验不通过：失败关闭，不下发不可执行参数
                             self.fail(e);
+                            failed = true;
                             break;
                         }
                     }
                 }
             }
         }
-        for ev in pending {
-            self.out.push(ev);
-        }
-        if let Some(fe) = self.finish_event.take() {
-            self.out.push(fe.raw.clone());
+        if failed {
+            // 失败关闭：已发出的错误帧之后不得再出现任何正常帧（含暂存尾帧与完成事件）。
+            self.held_tail.clear();
+            self.finish_event = None;
+            self.done_event = None;
+        } else {
+            for ev in pending {
+                self.out.push(ev);
+            }
+            // Anthropic：暂存的 message_delta / message_stop 必须在所有合成块之后。
+            for ev in std::mem::take(&mut self.held_tail) {
+                self.out.push(ev);
+            }
+            if let Some(fe) = self.finish_event.take() {
+                self.out.push(fe.raw.clone());
+            }
         }
         let mut calls: Vec<CompletedCall> = self
             .calls
@@ -500,8 +534,7 @@ impl<'a> StreamTransformer<'a> {
             self.out.push(ev.raw.clone());
             return;
         }
-        let payload = ev.payload.as_bytes();
-        let root = match parse(payload) {
+        let root = match parse(ev.payload.as_bytes()) {
             Ok(r) => r,
             Err(_) => {
                 // 无法解析的事件：不猜测，opaque 透传
@@ -512,12 +545,20 @@ impl<'a> StreamTransformer<'a> {
         if self.first_id.is_none() {
             self.first_id = root.get("id").map(|n| n.decoded.clone());
         }
+        if self.protocol == Protocol::Anthropic {
+            self.on_anthropic_event(&ev, &root);
+        } else {
+            self.on_openai_event(&ev, &root);
+        }
+    }
 
-        let is_finish = protocol::finish_reasons(self.protocol, &root).contains(&"tool_calls");
+    /// OpenAI `choices[].delta`：工具残片按 index 累积；文本按 choice 逐个回填。
+    fn on_openai_event(&mut self, ev: &SseEvent, root: &Node<'_>) {
+        let is_finish = protocol::finish_reasons(self.protocol, root).contains(&"tool_calls");
 
         // 分派层判定本事件是工具参数增量还是文本/其它；文本分支仍按 choices
         // 逐个 content 回填，保持多 choice 与未知字段的既有字节行为。
-        if let SseDelta::ToolArgs(frags) = protocol::sse_delta(self.protocol, &root) {
+        if let SseDelta::ToolArgs(frags) = protocol::sse_delta(self.protocol, root) {
             // 残片按 index 独立累积，事件整体持有（3.4 不提前执行/不串参数）。
             // 缺 index 的畸形流按「已累积调用数」兜底，不得并入已有调用。
             for frag in frags {
@@ -534,7 +575,7 @@ impl<'a> StreamTransformer<'a> {
                 }
             }
             if is_finish {
-                self.finish_event = Some(ev);
+                self.finish_event = Some(ev.clone());
             }
             return;
         }
@@ -569,9 +610,9 @@ impl<'a> StreamTransformer<'a> {
         let out_event = if patches.is_empty() {
             ev.raw.clone()
         } else {
-            match apply_patches(payload, patches)
+            match apply_patches(ev.payload.as_bytes(), patches)
                 .ok()
-                .and_then(|np| rewrite_payload(&ev, &np).ok())
+                .and_then(|np| rewrite_payload(ev, &np).ok())
             {
                 Some(b) => b,
                 None => {
@@ -585,11 +626,103 @@ impl<'a> StreamTransformer<'a> {
         self.out.push(out_event);
     }
 
+    /// Anthropic `content_block.*`：
+    ///
+    /// 工具块 start / `input_json_delta` / stop 全部扣住（代理要替换参数，
+    /// 合成帧只能在 finish 一次性给出）；`message_delta` / `message_stop` 在存在
+    /// 已缓冲调用时同样暂存。文本 delta 回填后立即转发，其余原样透传。
+    fn on_anthropic_event(&mut self, ev: &SseEvent, root: &Node<'_>) {
+        match protocol::sse_delta(self.protocol, root) {
+            SseDelta::ToolBlockStart {
+                index,
+                call_id,
+                name,
+            } => {
+                let id = call_id.unwrap_or_default().to_string();
+                let tool_name = name.unwrap_or_default().to_string();
+                self.tool_starts
+                    .insert(index, (id.clone(), tool_name.clone()));
+                let buf = self.calls.entry(index).or_default();
+                if !id.is_empty() {
+                    buf.id = id;
+                }
+                if !tool_name.is_empty() {
+                    buf.name = tool_name;
+                }
+                return;
+            }
+            SseDelta::ToolArgs(frags) => {
+                for frag in frags {
+                    let idx = frag.index.unwrap_or(self.calls.len() as u64);
+                    let buf = self.calls.entry(idx).or_default();
+                    if let Some(arg) = frag.args {
+                        buf.args.extend_from_slice(arg.decoded.as_bytes());
+                    }
+                }
+                return;
+            }
+            SseDelta::ToolBlockStop { index } => {
+                if self.tool_starts.contains_key(&index) {
+                    return;
+                }
+            }
+            SseDelta::Text { index, node } => {
+                if let Some(i) = index {
+                    self.text_index = i;
+                }
+                self.forward_anthropic_text(ev, node);
+                return;
+            }
+            SseDelta::Other => {}
+        }
+
+        if !self.tool_starts.is_empty() {
+            let event_type = root.get("type").map(|n| n.decoded.as_str());
+            if matches!(event_type, Some("message_delta") | Some("message_stop")) {
+                self.held_tail.push(ev.raw.clone());
+                return;
+            }
+        }
+        self.out.push(ev.raw.clone());
+    }
+
+    /// Anthropic `text_delta`：`delta.text` 单字段回填，未变化时逐字节透传。
+    fn forward_anthropic_text(&mut self, ev: &SseEvent, node: &Node<'_>) {
+        let pushed = match self.text.as_mut() {
+            Some(t) => t.push(&node.decoded),
+            None => Ok(String::new()),
+        };
+        let recovered = match pushed {
+            Ok(r) => r,
+            Err(e) => {
+                self.fail(e);
+                return;
+            }
+        };
+        if recovered == node.decoded {
+            self.out.push(ev.raw.clone());
+            return;
+        }
+        let patches = vec![RawPatch {
+            start: node.inner.0,
+            end: node.inner.1,
+            replacement: escape_json(recovered.as_bytes()),
+        }];
+        match apply_patches(ev.payload.as_bytes(), patches)
+            .ok()
+            .and_then(|np| rewrite_payload(ev, &np).ok())
+        {
+            Some(b) => self.out.push(b),
+            None => self.fail(MaskError::MalformedRequest {
+                reason: "unpatchable sse text delta",
+            }),
+        }
+    }
+
     fn fail(&mut self, e: MaskError) {
         if self.error.is_none() {
-            self.out.push(
-                format!("data: {}\n\n", protocol::sse_error(self.protocol, e.code())).into_bytes(),
-            );
+            self.out
+                .push(protocol::sse_error(self.protocol, e.code()).into_bytes());
             self.error = Some(e);
         }
     }

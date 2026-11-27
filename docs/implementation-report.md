@@ -131,6 +131,52 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 模型只能回显标签，拒绝与放行得到的字符串相同。该分支由引擎级测试与变异负对照覆盖，
 进程级只验证正向放行与配置期失败关闭。
 
+### 4.4 Anthropic Messages codec（2026-11-27，阶段 1–3）
+
+**缺口**：serve 只认 `/v1/chat/completions`，Claude Code、CodeBuddy CLI 走 `/v1/messages`，
+接不进来。C（opencode）已确认是客户端侧阻塞，未证明 Anthropic 路径可用。
+
+**设计**：
+
+- 协议挂在 `RequestCtx.protocol`，`chat` / `mask_request` 签名不变（避免改 97 个调用点）；
+  `process_response_json` 保留原签名并固定 OpenAI，既有测试零改动。
+- 分派层 `ldm_codec::protocol` 用枚举 `match`，OpenAI 分支逐条转调现有实现，不复制逻辑。
+- 工具参数载体分两类：OpenAI 的 `function.arguments` 是字符串，Anthropic 的
+  `tool_use.input` 是对象。对象回填走「Value 判定 + 叶子 span 补丁」，键序与未触碰字节不变；
+  数值叶子按原类型恢复（`node.span` 整段替换）。
+- SSE 必须扣住事件才能保证序列合法：工具块的 start/delta/stop 与 `message_delta`/`message_stop`
+  全部暂存，`finish()` 按 `[残留文本] → [每个调用 start+delta+stop，index 升序] → [尾帧]` 输出。
+
+**证据**：
+
+| 阶段 | 门禁 | 说明 |
+| --- | --- | --- |
+| 1 分派 | 169 passed | P1/P2；合成帧搬移前后逐字节一致 |
+| 2 非流式 | 179 passed | A1–A8、P3；真实进程 10 项断言全过 |
+| 3 流式 | 185 passed | S1–S6；真实进程 10 项断言全过 |
+
+真实进程流式样本（外部 HTTP 客户端）：
+
+```text
+client text: 已准备 13800000001
+types: message_start, content_block_start, 3×content_block_delta, content_block_stop,
+       content_block_start, content_block_delta, content_block_stop, message_delta, message_stop
+args: {"headers":{"authorization":"cred/local/crm"},"receiver_phone":"13800000001"}
+upstream: 两轮零明文
+```
+
+变异负对照（逐项还原并校验 md5）：
+
+| 摘除 | 变红 |
+| --- | --- |
+| 对象叶子只处理顶层（嵌套不递归） | `anthropic::a2_...` @ `anthropic.rs:86` |
+| Anthropic 参数全局单缓冲（忽略 index） | `anthropic::s2_...` @ `anthropic.rs:489` |
+| 受众比较 | `anthropic::a6_...` @ `anthropic.rs:263` |
+| `max_tokens` 必填 | `anthropic::a7_...` @ `anthropic.rs:292` |
+
+**已知限制**：代理执行分支（`extract_schemas`、工具结果回填）仍只认 OpenAI 形状；
+serve 默认客户端执行，不触发该路径。OpenAI Responses / Gemini / Bedrock 未支持。
+
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
 | 摘除的保护 | 变异测试 | 复现的危险 |

@@ -1,4 +1,4 @@
-//! Anthropic Messages 协议视图（阶段 2，非流式）。
+//! Anthropic Messages 协议视图（非流式 + SSE 事件识别）。
 //!
 //! 与 `openai` 模块同构：只认识 system / messages.content / tool_use.input /
 //! tool_result / tools[].input_schema / content[].text 这些结构，控制字段一律不动。
@@ -9,11 +9,9 @@ use ldm_core::model::BlockKind;
 
 use crate::json_span::{Node, NodeKind};
 use crate::openai::WireBlock;
-use crate::protocol::{ArgsCarrier, ToolCallView};
+use crate::protocol::{ArgsCarrier, SseDelta, ToolArgFragment, ToolCallView};
 
 /// 校验 Anthropic Messages 请求形状：顶层对象 + `messages` 数组 + `max_tokens` 数字。
-///
-/// 本阶段只支持非流式，`stream` 的处理在 serve 路由层。
 pub fn ensure_request_shape(root: &Node<'_>) -> Result<(), MaskError> {
     if root.kind != NodeKind::Object {
         return Err(MaskError::MalformedRequest {
@@ -249,6 +247,78 @@ pub fn finish_reasons<'a>(root: &'a Node<'a>) -> Vec<&'a str> {
     } else {
         vec!["stop"]
     }
+}
+
+/// SSE 事件识别（design §5）。
+///
+/// 只认识四类事件：工具块 start、`input_json_delta`、`text_delta`、块 stop。
+/// 其余（`message_start` / `ping` / `message_delta` / `message_stop` / 文本块
+/// start·stop）一律 `Other`，由消费方原样透传或按缓冲状态暂存。
+pub fn sse_delta<'a>(root: &'a Node<'a>) -> SseDelta<'a> {
+    let event_type = root
+        .get("type")
+        .filter(|n| n.kind == NodeKind::Str)
+        .map(|n| n.decoded.as_str());
+    match event_type {
+        Some("content_block_start") => {
+            let block = root.get("content_block");
+            let is_tool = block
+                .and_then(|b| b.get("type"))
+                .map(|t| t.decoded.as_str())
+                == Some("tool_use");
+            if !is_tool {
+                return SseDelta::Other;
+            }
+            SseDelta::ToolBlockStart {
+                index: index_of(root).unwrap_or(0),
+                call_id: block
+                    .and_then(|b| b.get("id"))
+                    .map(|n| n.decoded.as_str())
+                    .filter(|s| !s.is_empty()),
+                name: block
+                    .and_then(|b| b.get("name"))
+                    .map(|n| n.decoded.as_str())
+                    .filter(|s| !s.is_empty()),
+            }
+        }
+        Some("content_block_delta") => {
+            let delta = root.get("delta");
+            match delta
+                .and_then(|d| d.get("type"))
+                .map(|n| n.decoded.as_str())
+            {
+                Some("input_json_delta") => SseDelta::ToolArgs(vec![ToolArgFragment {
+                    index: index_of(root),
+                    call_id: None,
+                    name: None,
+                    args: delta
+                        .and_then(|d| d.get("partial_json"))
+                        .filter(|n| n.kind == NodeKind::Str),
+                }]),
+                Some("text_delta") => match delta
+                    .and_then(|d| d.get("text"))
+                    .filter(|n| n.kind == NodeKind::Str)
+                {
+                    Some(node) => SseDelta::Text {
+                        index: index_of(root),
+                        node,
+                    },
+                    None => SseDelta::Other,
+                },
+                _ => SseDelta::Other,
+            }
+        }
+        Some("content_block_stop") => match index_of(root) {
+            Some(index) => SseDelta::ToolBlockStop { index },
+            None => SseDelta::Other,
+        },
+        _ => SseDelta::Other,
+    }
+}
+
+fn index_of(root: &Node<'_>) -> Option<u64> {
+    root.get("index")
+        .and_then(|n| n.decoded.parse::<u64>().ok())
 }
 
 fn part_type<'a>(part: &'a Node<'a>) -> Option<&'a str> {

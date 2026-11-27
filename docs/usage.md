@@ -36,6 +36,7 @@ target\debug\localdatamask-proxy.exe serve --listen 127.0.0.1:8788 --upstream <h
 ```
 
 - 客户端把 OpenAI `base_url` 指向 `http://127.0.0.1:8788/v1`；
+- Anthropic 客户端把 `ANTHROPIC_BASE_URL` 指向 `http://127.0.0.1:8788`（见 §2.3）；
 - `--trust-header` 未配置时**一律请求级隔离**（安全默认）；配置后同一标头值+同租户跨请求共享会话状态与 Vault；
 - 验收过的联调路径（仓库内可重放）：
   `python tools\mini_upstream.py 14430` + serve + POST，上游仅见占位符、响应回填（见实施报告 §E2E-serve）。
@@ -119,6 +120,24 @@ $env:LDM_CREDENTIALS = '{"credentials":[...]}'
   代理不解析秘密。执行器路径（代理托管执行）遇到仅标签凭据会返回 `no-secret-material`，不会返回空值；
 - 未配置 `--credentials` 时，鉴权槽保持失败关闭：参数保留占位符 + 记一条 `ToolRejected` 审计。
 
+### 2.3 Anthropic Messages 接入
+
+`POST /v1/messages`，与 OpenAI 路径共用同一份工具策略（§2.1）与凭据标签（§2.2）。
+
+| 项 | 要求 |
+| --- | --- |
+| 端点 | `http://127.0.0.1:8788`（Anthropic SDK 拼 `/v1/messages`） |
+| 鉴权头 | 客户端发 `x-api-key`；代理转发上游时替换为 `LDM_UPSTREAM_KEY`（不带 `Bearer`） |
+| 协议头 | `anthropic-version` 等客户端头原样透传 |
+| 必填 | `max_tokens`；缺失或非数字返回 400，不注入默认值 |
+| 工具 | `tools[].input_schema` 参与凭据闸门；`tool_use.input` 逐叶子脱敏/回填 |
+| 流式 | 支持；工具参数按 `content_block` 的 `index` 缓冲，完成后合成 start / delta / stop |
+
+- `system`、`content[].text`、`tool_result` 与 OpenAI 的文本路径同规则脱敏；
+- 工具参数是对象而非字符串：脱敏与回填只改字符串/数值叶子，键序与未触碰字节不变；
+- 鉴权槽仍只下发 `cred/...`；目标或受众不匹配时保留占位符并记 `ToolRejected`；
+- 实测（2026-11-27）：非流式两轮与流式两轮均通过，上游零明文（见实施报告 §4.4）。
+
 ## 3. CLI 工具箱
 
 ```powershell
@@ -141,6 +160,7 @@ cargo run -q -p ldm-cli -- roundtrip --file fixtures\requests\basic_pii.json    
 | **上游错误体** | 在公共引擎边界清理：已知原值换回占位符、残余再脱敏，无法清理则折叠为 `upstream_error` |
 | **压缩信号** | 推进前缀代次**并实际移除**旧代次复用记录；vault 与 token 映射保留，压缩后回填仍可用 |
 | **凭据目标** | `target_service` 必填；目标与 `audience` 双重校验，`None` 不得绕过 |
+| **协议** | 支持 OpenAI Chat Completions 与 Anthropic Messages（非流式 + SSE）；OpenAI Responses、Gemini、Bedrock 未支持 |
 | 网络层 | serve 为本机验收形态（std 单线程/收集式流转发，无 TLS）；生产网关属后续 change |
 
 ## 4.1 执行者怎么选（唯一执行者契约）
