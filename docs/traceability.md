@@ -1,6 +1,6 @@
-# 需求 → 测试追踪矩阵（establish-core-privacy-contracts）
+# 需求 → 测试追踪矩阵（主规格 openspec/specs）
 
-> 生成方式：`python tools/gen_traceability.py`（Scenario 由 `openspec/.../specs/*/spec.md` 机械抽取到 `docs/scenarios.json`）。
+> 生成方式：`python tools/gen_traceability.py`（Scenario 由 `openspec/specs/*/spec.md` 机械抽取到 `docs/scenarios.json`）。
 > 校验：`ldm-itest::matrix_check` 测试会在每次 `cargo test --workspace` 中核对
 > 本矩阵行与 spec.md 场景一一对应、无空行、无未映射。
 > 状态含义：通过=已有通过证据；通过(结构性/治理声明)=由类型设计或治理文档+文档校验测试承载；
@@ -31,6 +31,10 @@
 | credential-execution | 禁止向普通输出恢复秘密 | 恶意工具请求额外秘密字段 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied (note=Forbidden)` | 通过 |
 | credential-execution | 禁止未校验的令牌透传 | MCP 客户端令牌用于第三方 API | `ldm-proxy credentials::audience_mismatch_denies_transitive_forward` | 通过 |
 | credential-execution | 执行失败不得泄露秘密 | 下游返回认证失败 | `ldm-itest e2e_gap::downstream_401_is_sanitized_and_no_retry; ldm-mock-tools::unauthorized_failure_safe` | 通过 |
+| credential-execution | 服务形态的凭据标签装载 | 装载标签后鉴权槽可用 | `ldm-itest executor::label_only_credential_restores_auth_slot` | 通过 |
+| credential-execution | 服务形态的凭据标签装载 | 配置包含秘密字段被拒绝 | `ldm-proxy credential_file::rejects_secret_field; credential_file::rejects_duplicate_label` | 通过 |
+| credential-execution | 服务形态的凭据标签装载 | 仅标签凭据被要求提供秘密 | `ldm-proxy credentials::label_only_cannot_yield_secret` | 通过 |
+| credential-execution | 服务形态的凭据标签装载 | 标签权限不匹配时失败关闭 | `ldm-itest executor::label_only_credential_restores_auth_slot(跨租户反向守卫)` | 通过 |
 | evaluation-data | 公开仓库仅允许审定的合成数据 | 新增公开合成样本 | `ldm-fixtures::provenance_ledger_matches_detector; manifest_files_all_parseable (generator/seed/review 字段)` | 通过 |
 | evaluation-data | 公开仓库仅允许审定的合成数据 | 真实文档经过可逆脱敏 | `ldm-fixtures::provenance 约定谓词（检出即须登记；可逆脱敏语料无法命中合成约定即红）; docs 模板第 2 节` | 通过 |
 | evaluation-data | 真实语料与金标准私有存放 | 标注人员处理真实语料 | `docs/evaluation-gold-standard-template.md 私有存储/访问审计字段; ldm-itest data_governance::gold_standard_template_contains_required_governance_fields` | 通过(治理声明) |
@@ -85,9 +89,9 @@
 
 ## 汇总
 
-- 通过: 65
+- 通过: 69
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 74
+- 总计: 78

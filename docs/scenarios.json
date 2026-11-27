@@ -115,6 +115,26 @@
   "scenario": "下游返回认证失败"
  },
  {
+  "capability": "credential-execution",
+  "requirement": "服务形态的凭据标签装载",
+  "scenario": "装载标签后鉴权槽可用"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "服务形态的凭据标签装载",
+  "scenario": "配置包含秘密字段被拒绝"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "服务形态的凭据标签装载",
+  "scenario": "仅标签凭据被要求提供秘密"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "服务形态的凭据标签装载",
+  "scenario": "标签权限不匹配时失败关闭"
+ },
+ {
   "capability": "evaluation-data",
   "requirement": "公开仓库仅允许审定的合成数据",
   "scenario": "新增公开合成样本"

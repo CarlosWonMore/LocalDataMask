@@ -1,6 +1,6 @@
 import io, os, re, sys, json
 sys.stdout.reconfigure(encoding='utf-8')
-root = r'D:\Project\LocalDataMask\openspec\changes\establish-core-privacy-contracts\specs'
+root = r'D:\Project\LocalDataMask\openspec\specs'
 caps = sorted(os.listdir(root))
 print('caps:', caps, file=sys.stderr)
 out = []
