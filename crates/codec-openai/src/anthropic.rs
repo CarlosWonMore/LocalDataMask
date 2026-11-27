@@ -79,89 +79,88 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
     };
     for (mi, msg) in messages.items.iter().enumerate() {
         let role = msg.get("role").map(|r| r.decoded.as_str());
-        let Some(content) = msg.get("content") else {
-            continue;
-        };
-        match content.kind {
-            NodeKind::Str => out.push(block(
-                BlockKind::Text,
-                role,
-                format!("messages[{mi}].content"),
-                content,
-                false,
-            )),
-            NodeKind::Array => {
-                for (ci, part) in content.items.iter().enumerate() {
-                    let location = format!("messages[{mi}].content[{ci}]");
-                    match part_type(part) {
-                        Some("text") => {
-                            if let Some(t) = text_node(part) {
-                                out.push(block(
-                                    BlockKind::Text,
-                                    role,
-                                    format!("{location}.text"),
-                                    t,
-                                    false,
-                                ));
+        if let Some(content) = msg.get("content") {
+            match content.kind {
+                NodeKind::Str => out.push(block(
+                    BlockKind::Text,
+                    role,
+                    format!("messages[{mi}].content"),
+                    content,
+                    false,
+                )),
+                NodeKind::Array => {
+                    for (ci, part) in content.items.iter().enumerate() {
+                        let location = format!("messages[{mi}].content[{ci}]");
+                        match part_type(part) {
+                            Some("text") => {
+                                if let Some(t) = text_node(part) {
+                                    out.push(block(
+                                        BlockKind::Text,
+                                        role,
+                                        format!("{location}.text"),
+                                        t,
+                                        false,
+                                    ));
+                                }
                             }
-                        }
-                        Some("tool_use") => {
-                            if let Some(input) = part.get("input") {
-                                collect_input_leaves(
-                                    input,
-                                    "",
-                                    &format!("{location}.input"),
-                                    role,
-                                    &mut out,
-                                );
+                            Some("tool_use") => {
+                                if let Some(input) = part.get("input") {
+                                    collect_input_leaves(
+                                        input,
+                                        "",
+                                        &format!("{location}.input"),
+                                        role,
+                                        &mut out,
+                                    );
+                                }
                             }
-                        }
-                        Some("tool_result") => {
-                            let Some(c) = part.get("content") else {
-                                continue;
-                            };
-                            match c.kind {
-                                NodeKind::Str => out.push(block(
-                                    BlockKind::ToolResult,
-                                    role,
-                                    format!("{location}.content"),
-                                    c,
-                                    false,
-                                )),
-                                NodeKind::Array => {
-                                    for (ti, tp) in c.items.iter().enumerate() {
-                                        if part_type(tp) == Some("text") {
-                                            if let Some(t) = text_node(tp) {
-                                                out.push(block(
-                                                    BlockKind::ToolResult,
-                                                    role,
-                                                    format!("{location}.content[{ti}].text"),
-                                                    t,
-                                                    false,
-                                                ));
+                            Some("tool_result") => {
+                                let Some(c) = part.get("content") else {
+                                    continue;
+                                };
+                                match c.kind {
+                                    NodeKind::Str => out.push(block(
+                                        BlockKind::ToolResult,
+                                        role,
+                                        format!("{location}.content"),
+                                        c,
+                                        false,
+                                    )),
+                                    NodeKind::Array => {
+                                        for (ti, tp) in c.items.iter().enumerate() {
+                                            if part_type(tp) == Some("text") {
+                                                if let Some(t) = text_node(tp) {
+                                                    out.push(block(
+                                                        BlockKind::ToolResult,
+                                                        role,
+                                                        format!("{location}.content[{ti}].text"),
+                                                        t,
+                                                        false,
+                                                    ));
+                                                }
                                             }
                                         }
                                     }
+                                    _ => {}
                                 }
-                                _ => {}
                             }
+                            Some("image") => {
+                                // 多模态：仅登记，不检测/不脱敏
+                                out.push(WireBlock {
+                                    kind: BlockKind::Multimodal,
+                                    role,
+                                    location,
+                                    decoded: "",
+                                    node: part,
+                                    number_literal: false,
+                                });
+                            }
+                            _ => {}
                         }
-                        Some("image") => {
-                            // 多模态：仅登记，不检测/不脱敏
-                            out.push(WireBlock {
-                                kind: BlockKind::Multimodal,
-                                role,
-                                location,
-                                decoded: "",
-                                node: part,
-                                number_literal: false,
-                            });
-                        }
-                        _ => {}
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     out

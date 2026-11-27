@@ -119,6 +119,97 @@ fn cross_chunk_placeholder_rehydrated_once() {
     assert!(!got.contains("[[MASK:"), "客户端不残留占位符");
 }
 
+#[test]
+fn assistant_tool_args_without_content_field_is_masked() {
+    // 修复回归：assistant 消息不带 content 字段（工具调用的常见形态）时，
+    // tool_calls[].function.arguments 仍必须登记为 ToolCallArgs 并脱敏。
+    let h = Harness::new();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "model": "syn-mini",
+        "stream": true,
+        "messages": [
+            {"role": "user", "content": "帮我写"},
+            {"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function",
+              "function": {"name": "Write", "arguments": "{\"file_path\":\"a.txt\",\"content\":\"13800138000\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+            {"role": "user", "content": "然后呢"}
+        ]
+    }))
+    .unwrap();
+    let ctx = h.open_ctx("c-tc", &[], "tc-no-content-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(
+        !text.contains(PHONE_A),
+        "tool_calls.arguments 泄露明文: {text}"
+    );
+    assert!(
+        text.contains("[[MASK:PHONE:"),
+        "tool_calls.arguments 未替换为占位符: {text}"
+    );
+    // 控制字段（工具名、调用 id、参数键名）原样保留
+    assert!(text.contains("Write"), "工具名被改写: {text}");
+    assert!(text.contains("call_1"), "调用 id 被改写: {text}");
+    assert!(
+        text.contains(r#"\"file_path\":\"a.txt\""#),
+        "参数键名/值被改写: {text}"
+    );
+    assert!(
+        text.contains(r#"\"content\":\"[[MASK:PHONE:"#),
+        "arguments 内 content 键未保留或未脱敏: {text}"
+    );
+}
+
+#[test]
+fn assistant_tool_args_masking_is_idempotent() {
+    // 同一手机号分别出现在「无 content 的 tool_calls.arguments」与「user 正文」，
+    // 两处必须派生出完全相同的占位符（同源、幂等）。
+    let h = Harness::new();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "model": "syn-mini",
+        "stream": true,
+        "messages": [
+            {"role": "user", "content": format!("我的号码是 {PHONE_A}")},
+            {"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function",
+              "function": {"name": "Write", "arguments": format!(
+                  "{{\"content\":\"{PHONE_A}\"}}")}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+        ]
+    }))
+    .unwrap();
+    let ctx = h.open_ctx("c-idem", &[], "tc-idem-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(!text.contains(PHONE_A), "上游请求泄露明文: {text}");
+    let phones: Vec<String> = extract_tokens(&masked)
+        .into_iter()
+        .filter(|t| t.contains("PHONE"))
+        .collect();
+    assert_eq!(phones.len(), 2, "两处手机号都应生成占位符: {text}");
+    assert_eq!(
+        phones[0], phones[1],
+        "无 content 的工具参数与正文占位符必须一致: {text}"
+    );
+}
+
 // ---------------- 会话隔离（session-isolation） ----------------
 
 #[test]

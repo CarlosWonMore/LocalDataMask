@@ -38,53 +38,52 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
     };
     for (mi, msg) in messages.items.iter().enumerate() {
         let role = msg.get("role").map(|r| r.decoded.as_str());
-        let Some(content) = msg.get("content") else {
-            continue;
-        };
-        match content.kind {
-            NodeKind::Str => {
-                let kind = if role == Some("tool") {
-                    BlockKind::ToolResult
-                } else {
-                    BlockKind::Text
-                };
-                out.push(WireBlock {
-                    kind,
-                    role,
-                    location: format!("messages[{mi}].content"),
-                    decoded: &content.decoded,
-                    node: content,
-                    number_literal: false,
-                });
-            }
-            NodeKind::Array => {
-                for (pi, part) in content.items.iter().enumerate() {
-                    let ptype = part.get("type").map(|t| t.decoded.as_str()).unwrap_or("");
-                    if ptype == "text" {
-                        if let Some(t) = part.get("text") {
+        if let Some(content) = msg.get("content") {
+            match content.kind {
+                NodeKind::Str => {
+                    let kind = if role == Some("tool") {
+                        BlockKind::ToolResult
+                    } else {
+                        BlockKind::Text
+                    };
+                    out.push(WireBlock {
+                        kind,
+                        role,
+                        location: format!("messages[{mi}].content"),
+                        decoded: &content.decoded,
+                        node: content,
+                        number_literal: false,
+                    });
+                }
+                NodeKind::Array => {
+                    for (pi, part) in content.items.iter().enumerate() {
+                        let ptype = part.get("type").map(|t| t.decoded.as_str()).unwrap_or("");
+                        if ptype == "text" {
+                            if let Some(t) = part.get("text") {
+                                out.push(WireBlock {
+                                    kind: BlockKind::Text,
+                                    role,
+                                    location: format!("messages[{mi}].content[{pi}]"),
+                                    decoded: &t.decoded,
+                                    node: t,
+                                    number_literal: false,
+                                });
+                            }
+                        } else {
+                            // 非文本多模态 part：登记但不脱敏
                             out.push(WireBlock {
-                                kind: BlockKind::Text,
+                                kind: BlockKind::Multimodal,
                                 role,
                                 location: format!("messages[{mi}].content[{pi}]"),
-                                decoded: &t.decoded,
-                                node: t,
+                                decoded: "",
+                                node: part,
                                 number_literal: false,
                             });
                         }
-                    } else {
-                        // 非文本多模态 part：登记但不脱敏
-                        out.push(WireBlock {
-                            kind: BlockKind::Multimodal,
-                            role,
-                            location: format!("messages[{mi}].content[{pi}]"),
-                            decoded: "",
-                            node: part,
-                            number_literal: false,
-                        });
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
         if let Some(tcs) = msg.get("tool_calls") {
             for (ci, tc) in tcs.items.iter().enumerate() {

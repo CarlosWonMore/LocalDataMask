@@ -203,9 +203,44 @@ serve 默认客户端执行，不触发该路径。OpenAI Responses / Gemini / B
 | SSE 客户端恢复 | `with_client_restore(..., None)` | `acceptance_stream_client_receives_executable_tool_arguments` |
 | 上游错误体清理 | 直接透传 `err_body` | `acceptance_upstream_error_body_is_sanitized_at_engine_boundary` |
 
+### 5.1 后续修复：历史工具调用参数未脱敏（2026-11-27，P0）
+
+真实 CodeBuddy 接入联调时发现的。客户端执行模式把工具参数恢复成真值下发，客户端执行后
+把调用历史回传，而代理没再脱敏 —— 真值原样发往上游。
+
+**根因**：`codec-openai/src/openai.rs` 的 `request_blocks` 开头
+
+```rust
+let Some(content) = msg.get("content") else {
+    continue;          // 消息没有 content 字段 → 整条跳过
+};
+```
+
+处理 `tool_calls[].function.arguments` 的代码在同一循环、位于这句之后，逻辑本身正确，
+`BlockKind::ToolCallArgs` 也早就定义了。但只要 assistant 消息不带 `content` 字段
+（OpenAI 协议里工具调用消息的常见形态），整段失效。`anthropic.rs` 有同构写法，一并修复。
+
+**为什么既有 185 项测试没抓到**：所有夹具的 assistant 消息都带 `content` 字段，
+正好绕开了这个分支。真实客户端不带。
+
+**三个形态的实测对照**（同一段 `arguments`，只改 `content`）：
+
+| assistant 消息 | 上游是否见到明文 |
+| --- | --- |
+| `{"role":"assistant","tool_calls":[...]}` | 是（修复前），否（修复后） |
+| `{"role":"assistant","content":null,"tool_calls":[...]}` | 否 |
+| `{"role":"assistant","content":"...","tool_calls":[...]}` | 否 |
+
+**修复**：`let ... else { continue }` → `if let Some(content)`，使 `content` 与 `tool_calls`
+各自独立处理。两份文件各只改这一处加一个闭合花括号。
+
+**核验**：187 passed；两项变异（恢复 continue、摘除 ToolCallArgs 登记）均变红于
+`e2e.rs:151`/`e2e.rs:201` 并 md5 还原；真实 CodeBuddy 端到端 `plain=[]`，
+`masks` 由 2 增至 3（多出的一项正是历史 tool_call 参数）。
+
 ## 6. 未实现非目标与已知限制（均为 change 内声明过的边界）
 
-- OpenAI Responses / Anthropic / NER / Redis / 持久化 vault / 独立 MCP 中间件：Non-Goal，未实现。
+- OpenAI Responses / Gemini / Bedrock / NER / Redis / 持久化 vault / 独立 MCP 中间件：Non-Goal，未实现。
 - **Hook 与代理跨接入形态**（session-isolation 末条 2 个场景）：首发无 Hook 形态 → 矩阵标 `阻塞-非首发范围`；兜底语义（未知占位符一律 vault_miss 失败关闭）已测。
 - serve HTTP 层为本机验收形态（单线程、收集式流转发、无 TLS）；生产异步网关另行立项。
 - SSE 模式下工具事件与后续轮次答复的时序说明见 docs/usage.md §1。
