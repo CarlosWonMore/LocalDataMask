@@ -9,6 +9,7 @@ pub mod credentials;
 pub mod http;
 pub mod pipeline;
 pub mod policy;
+pub mod route;
 pub mod schema;
 pub mod tools;
 pub mod upstream;

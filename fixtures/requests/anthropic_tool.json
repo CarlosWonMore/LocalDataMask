@@ -1,0 +1,16 @@
+{
+  "model": "claude-synthetic",
+  "max_tokens": 1024,
+  "system": "客服助手，联系 13800000001。",
+  "messages": [
+    {"role": "user", "content": [
+      {"type": "text", "text": "把验证码发到 13800000001"},
+      {"type": "tool_use", "id": "toolu_1", "name": "crm.push",
+       "input": {"receiver_phone": 13800000001, "note": "联系 13800000001"}},
+      {"type": "tool_result", "tool_use_id": "toolu_1",
+       "content": [{"type": "text", "text": "上次结果 13800000001"}]}
+    ]}
+  ],
+  "tools": [{"name": "crm.push", "description": "推送", "input_schema": {
+    "type": "object", "properties": {"receiver_phone": {"type": ["integer","string"]}}}}]
+}

@@ -1,8 +1,8 @@
-//! 协议分派层（阶段 1）。
+//! 协议分派层。
 //!
 //! `Protocol::OpenAi` 分支逐条转调 `crate::openai::*`，行为与调用方直调完全一致；
-//! `Protocol::Anthropic` 在本阶段只做请求形状校验的最小骨架（`messages` 数组 +
-//! `max_tokens` 必填），其余函数返回空值，真实解析留给阶段 2/3。
+//! `Protocol::Anthropic` 分支转调 `crate::anthropic::*`（阶段 2 非流式），
+//! SSE 相关实现留给阶段 3。
 
 use ldm_core::error::MaskError;
 use serde_json::Value;
@@ -37,7 +37,8 @@ pub enum SseDelta<'a> {
 }
 
 pub struct ToolArgFragment<'a> {
-    pub index: u64,
+    /// 上游给出的调用序号；缺省时由消费方按「已累积调用数」兜底
+    pub index: Option<u64>,
     pub call_id: Option<&'a str>,
     pub name: Option<&'a str>,
     pub args: Option<&'a Node<'a>>,
@@ -50,48 +51,28 @@ pub struct ToolArgFragment<'a> {
 pub fn ensure_request_shape(p: Protocol, root: &Node<'_>) -> Result<(), MaskError> {
     match p {
         Protocol::OpenAi => crate::openai::ensure_request_shape(root),
-        Protocol::Anthropic => {
-            if root.kind != NodeKind::Object {
-                return Err(MaskError::MalformedRequest {
-                    reason: "request root is not an object",
-                });
-            }
-            match root.get("messages") {
-                Some(m) if m.kind == NodeKind::Array => {}
-                _ => {
-                    return Err(MaskError::MalformedRequest {
-                        reason: "request missing messages array",
-                    })
-                }
-            }
-            if root.get("max_tokens").is_none() {
-                return Err(MaskError::MalformedRequest {
-                    reason: "request missing max_tokens",
-                });
-            }
-            Ok(())
-        }
+        Protocol::Anthropic => crate::anthropic::ensure_request_shape(root),
     }
 }
 
 pub fn request_blocks<'a>(p: Protocol, root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
     match p {
         Protocol::OpenAi => crate::openai::request_blocks(root),
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => crate::anthropic::request_blocks(root),
     }
 }
 
 pub fn tool_definition_strings<'a>(p: Protocol, root: &'a Node<'a>) -> Vec<&'a str> {
     match p {
         Protocol::OpenAi => crate::openai::tool_definition_strings(root),
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => crate::anthropic::tool_definition_strings(root),
     }
 }
 
 pub fn response_text_blocks<'a>(p: Protocol, root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
     match p {
         Protocol::OpenAi => crate::openai::response_text_blocks(root),
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => crate::anthropic::response_text_blocks(root),
     }
 }
 
@@ -116,14 +97,14 @@ pub fn tool_calls<'a>(p: Protocol, root: &'a Node<'a>) -> Vec<ToolCallView<'a>> 
                     .map(ArgsCarrier::JsonString),
             })
             .collect(),
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => crate::anthropic::tool_calls(root),
     }
 }
 
 pub fn finish_reasons<'a>(p: Protocol, root: &'a Node<'a>) -> Vec<&'a str> {
     match p {
         Protocol::OpenAi => crate::openai::finish_reasons(root),
-        Protocol::Anthropic => Vec::new(),
+        Protocol::Anthropic => crate::anthropic::finish_reasons(root),
     }
 }
 
@@ -136,10 +117,7 @@ pub fn sse_delta<'a>(p: Protocol, root: &'a Node<'a>) -> SseDelta<'a> {
                     if let Some(tcs) = ch.get("delta").and_then(|d| d.get("tool_calls")) {
                         for tc in &tcs.items {
                             frags.push(ToolArgFragment {
-                                index: tc
-                                    .get("index")
-                                    .and_then(|n| n.decoded.parse::<u64>().ok())
-                                    .unwrap_or(frags.len() as u64),
+                                index: tc.get("index").and_then(|n| n.decoded.parse::<u64>().ok()),
                                 call_id: tc
                                     .get("id")
                                     .map(|n| n.decoded.as_str())

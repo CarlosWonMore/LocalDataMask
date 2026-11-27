@@ -7,68 +7,68 @@
 
 ### 1.1 RED
 
-- [ ] 1.1.1 新增 `crates/codec-openai/src/protocol.rs` 的空分派骨架（函数签名齐全、
+- [x] 1.1.1 新增 `crates/codec-openai/src/protocol.rs` 的空分派骨架（函数签名齐全、
       一律 `unimplemented!()`），编译通过。
-- [ ] 1.1.2 在 `crates/proxy/src/pipeline.rs` 或 `codec` crate 增加 P1：
+- [x] 1.1.2 在 `crates/proxy/src/pipeline.rs` 或 `codec` crate 增加 P1：
       `request_blocks(Protocol::OpenAi, root)` 与 `openai::request_blocks(root)` 对同一夹具
       输出逐项相等（kind/role/location/decoded）。当前 `unimplemented!` → panic，必须 RED。
-- [ ] 1.1.3 增加 P2：`ensure_request_shape(Protocol::Anthropic, openai_root)` 返回
+- [x] 1.1.3 增加 P2：`ensure_request_shape(Protocol::Anthropic, openai_root)` 返回
       `MalformedRequest`。当前 panic → RED。
-- [ ] 1.1.4 记录 RED 输出与退出码。
+- [x] 1.1.4 记录 RED 输出与退出码。
 
 ### 1.2 GREEN
 
-- [ ] 1.2.1 `protocol.rs` 实现 `Protocol`、`ArgsCarrier`、`ToolCallView` 与全部分派函数；
+- [x] 1.2.1 `protocol.rs` 实现 `Protocol`、`ArgsCarrier`、`ToolCallView` 与全部分派函数；
       `OpenAi` 分支直接转调 `crate::openai::*`，不得复制逻辑。
-- [ ] 1.2.2 `tools.rs` 的 SSE 与 `collect_calls` 改走分派层；本阶段不实现
+- [x] 1.2.2 `tools.rs` 的 SSE 与 `collect_calls` 改走分派层；本阶段不实现
       `restore_object_leaves`（留给阶段 2，避免无用代码）。
-- [ ] 1.2.3 `pipeline.rs` 的 3 处 `openai::` 改走分派层；`RequestCtx` 增加
+- [x] 1.2.3 `pipeline.rs` 的 3 处 `openai::` 改走分派层；`RequestCtx` 增加
       `pub protocol: Protocol`（`open_request` 默认 `OpenAi`），`mask_request` 从 `ctx` 读取，
       **不改签名**。
-- [ ] 1.2.4 `tools.rs` 的 4 处 `openai::` 改走分派层；`process_response_json_with` 增加
+- [x] 1.2.4 `tools.rs` 的 4 处 `openai::` 改走分派层；`process_response_json_with` 增加
       `protocol` 入参，公开的 `process_response_json` 固定传 `OpenAi`（既有测试零改动）；
       `collect_calls` 改用 `ToolCallView`。
-- [ ] 1.2.5 `chat` 内部调用 `process_response_json_with` 时传 `ctx.protocol`；
+- [x] 1.2.5 `chat` 内部调用 `process_response_json_with` 时传 `ctx.protocol`；
       serve 在阶段 2 接路由，本阶段所有请求仍是 `OpenAi`。
-- [ ] 1.2.6 SSE 四件套下沉：`tools.rs` 只调用 `sse_delta` / `synth_*` / `sse_error`，
+- [x] 1.2.6 SSE 四件套下沉：`tools.rs` 只调用 `sse_delta` / `synth_*` / `sse_error`，
       不再直接拼 OpenAI 帧字节。合成帧的字节必须与现状逐字节一致（既有 SSE 测试即判据）。
-- [ ] 1.2.7 P1/P2 变绿。
+- [x] 1.2.7 P1/P2 变绿。
 
 ### 1.3 门禁
 
-- [ ] 1.3.1 `cargo fmt --all -- --check` 退出码 0。
-- [ ] 1.3.2 `cargo clippy --workspace --all-targets -- -D warnings` 退出码 0。
-- [ ] 1.3.3 `cargo test --workspace` 全绿（基线 167），且**不改动任何既有断言**。
-- [ ] 1.3.4 OpenAI 夹具回归：同一请求经 serve 前后 `client_bytes` 逐字节相同（阶段 2 前先记基线）。
+- [x] 1.3.1 `cargo fmt --all -- --check` 退出码 0。
+- [x] 1.3.2 `cargo clippy --workspace --all-targets -- -D warnings` 退出码 0。
+- [x] 1.3.3 `cargo test --workspace` 全绿（基线 167），且**不改动任何既有断言**。
+- [x] 1.3.4 OpenAI 夹具回归：同一请求经 serve 前后 `client_bytes` 逐字节相同（阶段 2 前先记基线）。
 
 ## 阶段 2：Anthropic Messages 非流式
 
 ### 2.1 RED
 
-- [ ] 2.1.1 `fixtures/requests/anthropic_tool.json`：含 `system`（手机号）、
+- [x] 2.1.1 `fixtures/requests/anthropic_tool.json`：含 `system`（手机号）、
       `tool_use.input`（嵌套对象含手机号）、`tool_result`、`tools[].input_schema`。
-- [ ] 2.1.2 `fixtures/responses/anthropic_tool.json`：`content[]` 含 `text` 与
+- [x] 2.1.2 `fixtures/responses/anthropic_tool.json`：`content[]` 含 `text` 与
       `tool_use.input`（占位符），`stop_reason=tool_use`。
-- [ ] 2.1.3 A1–A7、P2 测试先写，当前 `unimplemented!()` 或结构不识别 → RED。
+- [x] 2.1.3 A1–A7、P2 测试先写，当前 `unimplemented!()` 或结构不识别 → RED。
 
 ### 2.2 GREEN
 
-- [ ] 2.2.1 `anthropic::ensure_request_shape`：`messages` 数组 + `max_tokens` 必填；
+- [x] 2.2.1 `anthropic::ensure_request_shape`：`messages` 数组 + `max_tokens` 必填；
       缺失返回 `MalformedRequest`（由 serve 映射 400）。
-- [ ] 2.2.2 `anthropic::request_blocks`：按 design §4 映射，`input` 逐字符串叶子。
-- [ ] 2.2.3 `anthropic::tool_definition_strings`：返回 `input_schema` 内的字符串叶子。
-- [ ] 2.2.4 `anthropic::response_text_blocks`：`content[].text`。
-- [ ] 2.2.5 `anthropic::tool_calls`：`content[]` 中 `type=tool_use`，args 为 `ArgsCarrier::Object`。
-- [ ] 2.2.6 `anthropic::finish_reasons`：返回 `stop_reason`。
-- [ ] 2.2.7 响应回填走 `restore_object_leaves`；鉴权槽/受众判定复用
+- [x] 2.2.2 `anthropic::request_blocks`：按 design §4 映射，`input` 逐字符串叶子。
+- [x] 2.2.3 `anthropic::tool_definition_strings`：返回 `input_schema` 内的字符串叶子。
+- [x] 2.2.4 `anthropic::response_text_blocks`：`content[].text`。
+- [x] 2.2.5 `anthropic::tool_calls`：`content[]` 中 `type=tool_use`，args 为 `ArgsCarrier::Object`。
+- [x] 2.2.6 `anthropic::finish_reasons`：返回 `stop_reason`。
+- [x] 2.2.7 响应回填走 `restore_object_leaves`；鉴权槽/受众判定复用
       `authorize_auth_slot`，不得另写一套。
-- [ ] 2.2.8 serve 路由：`/v1/messages` → `Protocol::Anthropic`；鉴权头按协议选择
+- [x] 2.2.8 serve 路由：`/v1/messages` → `Protocol::Anthropic`；鉴权头按协议选择
       `x-api-key` / `authorization`，`anthropic-version` 原样透传。
 
 ### 2.3 门禁
 
-- [ ] 2.3.1 四道门禁同上，全绿。
-- [ ] 2.3.2 真实进程：外部 HTTP 客户端对 `/v1/messages` 两轮工具闭环，
+- [x] 2.3.1 四道门禁同上，全绿。
+- [x] 2.3.2 真实进程：外部 HTTP 客户端对 `/v1/messages` 两轮工具闭环，
       上游零明文、客户端参数可执行、鉴权槽只给标签。
 
 ## 阶段 3：Anthropic SSE
@@ -115,3 +115,36 @@
 
 - [ ] 6.1 阶段 1 / 2 / 3 各自独立 commit，message 写明阶段与门禁计数。
 - [ ] 6.2 三阶段全部通过后由项目方独立核验并归档，实施侧不得自行 archive。
+
+## 7. 阶段 1/2 实施记录（2026-11-27）
+
+### 7.1 阶段 1（协议分派）
+
+```text
+RED:   cargo test -p ldm-codec protocol  -> 2 failed (unimplemented), EXIT=101
+GREEN: fmt 0; clippy 0; workspace 169 passed; strict valid
+偏差:  SSE 文本分支保留按 choices 回填（避免改变多 choice 字节行为）；
+       缺 index 的片段兜底先按「本 chunk 序号」，已在阶段 2 修正为「已累积调用数」。
+```
+
+### 7.2 阶段 2（Anthropic 非流式）
+
+```text
+RED:   cargo test -p ldm-itest anthropic::  -> 9 failed, EXIT=101
+GREEN: fmt 0; clippy 0; workspace 179 passed; strict valid
+```
+
+真实进程（项目方执行，外部 HTTP 客户端）：
+
+```text
+round1 status 200 / round2 status 200
+client args: {"receiver_phone": "13800000001", "headers": {"authorization": "cred/local/crm"}}
+upstream system: "客服助手，联系 [[MASK:PHONE:XQGQOWJR]]。"
+checks: 路径 /v1/messages、x-api-key、无 authorization、两轮零明文、流式 400 —— 全部 true
+```
+
+### 7.3 已知限制（阶段 3 收口）
+
+- Anthropic `stream:true` 暂返回 400 `streaming_not_supported`。
+- 代理执行分支（`extract_schemas` 与 tool 结果回填）仍只认 OpenAI 形状；serve 默认客户端执行。
+- 新增夹具尚未登记 `fixtures/manifest.json`。

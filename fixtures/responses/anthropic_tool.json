@@ -1,0 +1,9 @@
+{
+  "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-synthetic",
+  "content": [
+    {"type": "text", "text": "已准备调用"},
+    {"type": "tool_use", "id": "toolu_1", "name": "crm.push",
+     "input": {"receiver_phone": "[[MASK:PHONE:AAAAAAAA]]", "headers": {"authorization": "cred/local/crm"}}}
+  ],
+  "stop_reason": "tool_use"
+}

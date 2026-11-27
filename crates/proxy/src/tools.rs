@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use ldm_codec::json_span::{apply_patches, escape_json, parse, Node, RawPatch};
+use ldm_codec::json_span::{apply_patches, escape_json, parse, Node, NodeKind, RawPatch};
 use ldm_codec::protocol::{self, ArgsCarrier, Protocol, SseDelta};
 use ldm_codec::sse::{rewrite_payload, SseAssembler, SseEvent};
 use ldm_core::audit::{AuditAction, AuditEvent, AuditSink};
@@ -158,14 +158,25 @@ impl ClientArgsRestorer<'_> {
                 reason: "client arguments incomplete-or-invalid",
                 at: None,
             })?;
-        let mut out = parsed;
+        let out = self.restore_value(tool, parsed)?;
+        // 客户端执行分支不持有 Schema（Schema 缺失正是该分支的前提），
+        // 因此这里不做代理侧校验；代理执行分支由 prepare_args 强制校验。
+        serde_json::to_string(&out).map_err(|_| MaskError::InvalidToolJson {
+            reason: "client arguments not serializable",
+            at: None,
+        })
+    }
+
+    /// 对象参数载体的恢复入口（Anthropic `tool_use.input`）：输入已是 `Value`，
+    /// 不需要也不允许经字符串序列化，避免键序与空白变化。
+    pub fn restore_value(&self, tool: &str, mut parsed: Value) -> Result<Value, MaskError> {
         // 未声明策略的工具按空策略处理：任何占位符都会命中 Forbidden 分支被拒绝。
         let empty = ToolPolicy::default();
         let policy = self.policies.get(tool).unwrap_or(&empty);
         restore_walk(
             self.ctx,
             tool,
-            &mut out,
+            &mut parsed,
             "",
             policy,
             self.snap,
@@ -173,12 +184,7 @@ impl ClientArgsRestorer<'_> {
             self.audit,
             RestoreMode::Client,
         )?;
-        // 客户端执行分支不持有 Schema（Schema 缺失正是该分支的前提），
-        // 因此这里不做代理侧校验；代理执行分支由 prepare_args 强制校验。
-        serde_json::to_string(&out).map_err(|_| MaskError::InvalidToolJson {
-            reason: "client arguments not serializable",
-            at: None,
-        })
+        Ok(parsed)
     }
 }
 
@@ -248,27 +254,37 @@ impl Engine {
         if let Some(restorer) = client_restore {
             for view in protocol::tool_calls(protocol, &root) {
                 let name = view.name.unwrap_or_default();
-                let Some(ArgsCarrier::JsonString(args)) = view.args else {
-                    continue;
-                };
-                match restorer.restore(name, &args.decoded) {
-                    Ok(restored) => patches.push(RawPatch {
-                        start: args.inner.0,
-                        end: args.inner.1,
-                        replacement: escape_json(restored.as_bytes()),
-                    }),
-                    Err(_) => {
-                        // 该调用不能恢复为可执行形态：保持 masked 参数下发（客户端解析不到
-                        // 占位符因而无法误执行），并留审计。绝不为了“能用”而下发半成品。
-                        audit.record(
-                            AuditEvent::new(
-                                AuditAction::ToolRejected,
-                                "resp".to_string(),
-                                CURRENT_VERSIONS,
-                            )
-                            .with_block("tool_args", format!("client:{name}")),
-                        );
+                match view.args {
+                    Some(ArgsCarrier::JsonString(args)) => {
+                        match restorer.restore(name, &args.decoded) {
+                            Ok(restored) => patches.push(RawPatch {
+                                start: args.inner.0,
+                                end: args.inner.1,
+                                replacement: escape_json(restored.as_bytes()),
+                            }),
+                            Err(_) => record_client_rejected(audit, name),
+                        }
                     }
+                    // 对象载体（Anthropic tool_use.input）：先解析成 Value 走同一套
+                    // 策略，再把变化叶子逐 span 打回原字节，键序与未触碰字节不动。
+                    Some(ArgsCarrier::Object(node)) => {
+                        let parsed = std::str::from_utf8(&body[node.span.0..node.span.1])
+                            .ok()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                        let restored = parsed
+                            .clone()
+                            .map(|v| restorer.restore_value(name, v))
+                            .transpose();
+                        match (parsed, restored) {
+                            (Some(old), Ok(Some(new))) => {
+                                if old != new {
+                                    restore_object_leaves(node, &new, &mut patches);
+                                }
+                            }
+                            _ => record_client_rejected(audit, name),
+                        }
+                    }
+                    None => {}
                 }
             }
         }
@@ -287,19 +303,23 @@ impl Engine {
         let forwarded = apply_patches(body, patches)?;
         Ok(ResponseOutcome {
             forwarded,
-            calls: collect_calls(protocol, &root),
+            calls: collect_calls(protocol, &root, body),
         })
     }
 }
 
-fn collect_calls(protocol: Protocol, root: &Node<'_>) -> Vec<CompletedCall> {
+fn collect_calls(protocol: Protocol, root: &Node<'_>, body: &[u8]) -> Vec<CompletedCall> {
     let mut calls = Vec::new();
     for view in protocol::tool_calls(protocol, root) {
         let id = view.call_id.map(|n| n.decoded.clone()).unwrap_or_default();
         let name = view.name.unwrap_or_default().to_string();
         let args = match view.args {
             Some(ArgsCarrier::JsonString(n)) => n.decoded.clone(),
-            Some(ArgsCarrier::Object(_)) | None => String::new(),
+            // 对象载体按原文保留（紧凑或带空白都不重排），供执行闭环解析。
+            Some(ArgsCarrier::Object(n)) => {
+                String::from_utf8_lossy(&body[n.span.0..n.span.1]).into_owned()
+            }
+            None => String::new(),
         };
         calls.push(CompletedCall {
             call_id: id,
@@ -309,6 +329,19 @@ fn collect_calls(protocol: Protocol, root: &Node<'_>) -> Vec<CompletedCall> {
         });
     }
     calls
+}
+
+/// 该调用不能恢复为可执行形态：保持 masked 参数下发（客户端解析不到占位符因而
+/// 无法误执行），并留审计。绝不为了“能用”而下发半成品。
+fn record_client_rejected(audit: &dyn AuditSink, name: &str) {
+    audit.record(
+        AuditEvent::new(
+            AuditAction::ToolRejected,
+            "resp".to_string(),
+            CURRENT_VERSIONS,
+        )
+        .with_block("tool_args", format!("client:{name}")),
+    );
 }
 
 // ---------------------------------------------------------------- SSE 流式
@@ -485,9 +518,11 @@ impl<'a> StreamTransformer<'a> {
         // 分派层判定本事件是工具参数增量还是文本/其它；文本分支仍按 choices
         // 逐个 content 回填，保持多 choice 与未知字段的既有字节行为。
         if let SseDelta::ToolArgs(frags) = protocol::sse_delta(self.protocol, &root) {
-            // 残片按 index 独立累积，事件整体持有（3.4 不提前执行/不串参数）
+            // 残片按 index 独立累积，事件整体持有（3.4 不提前执行/不串参数）。
+            // 缺 index 的畸形流按「已累积调用数」兜底，不得并入已有调用。
             for frag in frags {
-                let buf = self.calls.entry(frag.index).or_default();
+                let idx = frag.index.unwrap_or(self.calls.len() as u64);
+                let buf = self.calls.entry(idx).or_default();
                 if let Some(id) = frag.call_id {
                     buf.id = id.to_string();
                 }
@@ -763,6 +798,66 @@ fn restore_walk(
     }
 }
 
+/// 把「恢复后的 Value 相对原 Value 发生变化的叶子」映射回 JSON 节点的 raw span。
+///
+/// 只对变化叶子打补丁：未变化的键序、空白、转义保持原字节。
+/// - 字符串值：替换 `node.inner`（不含引号），按 JSON 字符串转义；
+/// - 数值结果落到字符串节点（占位符 -> 原数值）：替换 `node.span`（含引号区）；
+/// - 数值节点：数值文本不同才替换 `node.span`，保持数值类型。
+fn restore_object_leaves(node: &Node<'_>, value: &Value, patches: &mut Vec<RawPatch>) {
+    match node.kind {
+        NodeKind::Object => {
+            let Value::Object(map) = value else { return };
+            for m in &node.members {
+                if let Some(child) = map.get(m.key) {
+                    restore_object_leaves(&m.value, child, patches);
+                }
+            }
+        }
+        NodeKind::Array => {
+            let Value::Array(items) = value else { return };
+            for (i, child) in node.items.iter().enumerate() {
+                if let Some(v) = items.get(i) {
+                    restore_object_leaves(child, v, patches);
+                }
+            }
+        }
+        NodeKind::Str => match value {
+            Value::String(s) => {
+                if *s != node.decoded {
+                    patches.push(RawPatch {
+                        start: node.inner.0,
+                        end: node.inner.1,
+                        replacement: escape_json(s.as_bytes()),
+                    });
+                }
+            }
+            Value::Number(_) | Value::Bool(_) | Value::Null => {
+                let text = value.to_string();
+                if text != node.decoded {
+                    patches.push(RawPatch {
+                        start: node.span.0,
+                        end: node.span.1,
+                        replacement: text.into_bytes(),
+                    });
+                }
+            }
+            _ => {}
+        },
+        NodeKind::Number if value.is_number() => {
+            let text = value.to_string();
+            if text != node.decoded {
+                patches.push(RawPatch {
+                    start: node.span.0,
+                    end: node.span.1,
+                    replacement: text.into_bytes(),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 fn is_ref_label_shape(label: &str) -> bool {
     label.starts_with("cred/") && label.len() > 6 && !label.contains(' ')
 }
@@ -845,9 +940,12 @@ impl Engine {
             }
             let headers: Vec<(String, String)> =
                 io.auth.header_for(AUDIENCE_MODEL).into_iter().collect();
-            let response = io
-                .upstream
-                .send("/v1/chat/completions", &headers, &current, stream);
+            // 上行路径随协议走：Anthropic Messages 不是 OpenAI 路径。
+            let upstream_path = match ctx.protocol {
+                Protocol::OpenAi => "/v1/chat/completions",
+                Protocol::Anthropic => "/v1/messages",
+            };
+            let response = io.upstream.send(upstream_path, &headers, &current, stream);
 
             let calls: Vec<CompletedCall> = match response {
                 UpstreamOutcome::Status {

@@ -3,6 +3,7 @@
 //! 解码时保留每个内容块的 raw span 与转义映射；编码只做字节级补丁，
 //! 保证 key 顺序、空白、Unicode 与未触碰字节逐字不变（tasks 3.1）。
 
+pub mod anthropic;
 pub mod json_span;
 pub mod openai;
 pub mod protocol;

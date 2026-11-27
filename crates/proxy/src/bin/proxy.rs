@@ -174,10 +174,14 @@ impl ToolRuntime for NoTools {
     }
 }
 
-struct HeaderAuth(Option<(String, String)>);
+/// 上游鉴权头：头名由协议决定（OpenAI `authorization` / Anthropic `x-api-key`）。
+struct HeaderAuth {
+    name: &'static str,
+    value: Option<String>,
+}
 impl TransportAuth for HeaderAuth {
     fn header_for(&self, _audience: &str) -> Option<(String, String)> {
-        self.0.clone()
+        self.value.clone().map(|v| (self.name.to_string(), v))
     }
 }
 
@@ -219,7 +223,6 @@ fn run_serve(args: &[String]) {
         );
     }
     let policies = load_tool_policies(args);
-    let auth_hdr = upstream_key.map(|k| ("authorization".to_string(), format!("Bearer {k}")));
 
     let listener = match http::bind(&listen) {
         Ok(l) => l,
@@ -239,7 +242,7 @@ fn run_serve(args: &[String]) {
         listener,
         running,
         move |req: HttpRequest, stream: &mut std::net::TcpStream| {
-            if req.method != "POST" || req.path != "/v1/chat/completions" {
+            if req.method != "POST" {
                 let _ = http::write_response(
                     stream,
                     404,
@@ -248,17 +251,34 @@ fn run_serve(args: &[String]) {
                 );
                 return;
             }
+            let Some(protocol) = ldm_proxy::route::protocol_for_path(&req.path) else {
+                let _ = http::write_response(
+                    stream,
+                    404,
+                    "Not Found",
+                    b"{\"error\":{\"code\":\"unknown_endpoint\"}}",
+                );
+                return;
+            };
             let n = req_seq.get() + 1;
             req_seq.set(n);
             let want_stream = req.body.windows(14).any(|w| w == br#""stream": true"#)
                 || req.body.windows(13).any(|w| w == br#""stream":true"#);
+            // 阶段 2 只做 Anthropic 非流式；流式请求直接 400，不进入引擎。
+            if let Some((status, body)) =
+                ldm_proxy::route::streaming_not_supported(protocol, want_stream)
+            {
+                let _ = http::write_response(stream, status, "Bad Request", &body);
+                return;
+            }
+            let auth_name = ldm_proxy::route::auth_header_name(protocol);
             let mut headers_lower: Vec<(String, String)> = req.headers.clone();
             headers_lower
                 .iter_mut()
                 .for_each(|(k, _)| *k = k.to_lowercase());
             let authed_client = headers_lower
                 .iter()
-                .find(|(k, _)| k == "authorization")
+                .find(|(k, _)| k == auth_name)
                 .map(|(_, v)| {
                     client_fingerprint(&KeyRing::new(b"client-auth-domain-v1"), v.as_bytes())
                 })
@@ -266,13 +286,43 @@ fn run_serve(args: &[String]) {
             let uuid = format!("http-{n}");
             let audit = VecAuditSink::new();
             let mut eng = engine.borrow_mut();
-            let ctx = eng.open_request(&authed_client, &headers_lower, uuid.clone());
+            let mut ctx = eng.open_request(&authed_client, &headers_lower, uuid.clone());
+            ctx.protocol = protocol;
+            // Anthropic 的 anthropic-version 等客户端头原样透传；鉴权头由协议决定，
+            // 跳级/逐跳头不透传。OpenAI 路径保持既有行为（只发鉴权头）。
+            let passthrough = if protocol == ldm_codec::protocol::Protocol::Anthropic {
+                headers_lower
+                    .iter()
+                    .filter(|(k, _)| {
+                        !matches!(
+                            k.as_str(),
+                            "authorization"
+                                | "x-api-key"
+                                | "host"
+                                | "content-length"
+                                | "content-type"
+                                | "connection"
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let http_up = ldm_proxy::http::HttpUpstream {
                 base: upstream.clone(),
-                fallback_headers: vec![],
+                fallback_headers: passthrough,
             };
             let mut no_tools = NoTools;
-            let auth = HeaderAuth(auth_hdr.clone());
+            let auth = HeaderAuth {
+                name: auth_name,
+                value: match protocol {
+                    ldm_codec::protocol::Protocol::OpenAi => {
+                        upstream_key.as_ref().map(|k| format!("Bearer {k}"))
+                    }
+                    ldm_codec::protocol::Protocol::Anthropic => upstream_key.clone(),
+                },
+            };
             let creds = ldm_proxy::RegistryHook(&registry);
             let result = eng.chat(
                 &ctx,

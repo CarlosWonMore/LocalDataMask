@@ -242,17 +242,25 @@ impl Engine {
                 continue;
             }
             let node = block.node;
-            let raw_inner = &body[node.inner.0..node.inner.1];
+            // 数值叶子（Anthropic tool_use.input 的裸数字）：原值在 node.span，
+            // 脱敏结果是带引号的字符串占位，补丁必须覆盖含引号区的完整 span。
+            // 数值节点没有字符串内部区（inner=(0,0)），复用记录也不适用。
+            let number_block = block.number_literal;
+            let (content_span, raw_content) = if number_block {
+                (node.span, &body[node.span.0..node.span.1])
+            } else {
+                (node.inner, &body[node.inner.0..node.inner.1])
+            };
             let kind_str = kind_str(block.kind);
 
-            // 复用查询（仅可信标头模式）
-            if trusted {
+            // 复用查询（仅可信标头模式；数值叶子不复用，语义是裸字面量而非字符串块）
+            if trusted && !number_block {
                 let decision = reuse.check(
                     keys,
                     &ctx.vault,
                     block.kind,
                     block.role,
-                    raw_inner,
+                    raw_content,
                     &cur,
                     cfg.upgrade,
                     prefix_generation,
@@ -262,10 +270,10 @@ impl Engine {
                         masked_raw_bytes,
                         recorded_versions: _,
                     } => {
-                        if masked_raw_bytes.as_slice() != raw_inner {
+                        if masked_raw_bytes.as_slice() != raw_content {
                             patches.push(RawPatch {
-                                start: node.inner.0,
-                                end: node.inner.1,
+                                start: content_span.0,
+                                end: content_span.1,
                                 replacement: masked_raw_bytes,
                             });
                         }
@@ -318,7 +326,11 @@ impl Engine {
 
             let mut items = Vec::new();
             let mut cur_end = 0usize;
-            for e in entities {
+            for mut e in entities {
+                if number_block {
+                    // 整个叶子就是 JSON 数字字面量：恢复时必须回到数值类型
+                    e.from_number_literal = true;
+                }
                 let Some((ds, de)) = view.map_back(e.decoded_start, e.decoded_end) else {
                     continue;
                 };
@@ -351,6 +363,16 @@ impl Engine {
             let (_masked_text, mp) = mask_res?;
 
             for p in &mp {
+                if number_block {
+                    // mask() 已按 from_number_literal 把占位符包成 JSON 字符串，
+                    // 这里直接替换数值字面量的完整 span，不再额外转义。
+                    patches.push(RawPatch {
+                        start: content_span.0,
+                        end: content_span.1,
+                        replacement: p.replacement.as_bytes().to_vec(),
+                    });
+                    continue;
+                }
                 let (ra, rb) = node.decoded_to_raw_span(p.start, p.end).ok_or(
                     MaskError::MalformedRequest {
                         reason: "entity span not string-aligned",
@@ -364,7 +386,7 @@ impl Engine {
                 });
             }
 
-            if trusted {
+            if trusted && !number_block {
                 reuse.record_masked_span(
                     keys,
                     &ctx.vault,

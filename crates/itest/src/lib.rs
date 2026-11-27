@@ -9,6 +9,8 @@ pub mod harness;
 #[cfg(test)]
 mod acceptance;
 #[cfg(test)]
+mod anthropic;
+#[cfg(test)]
 mod data_governance;
 #[cfg(test)]
 mod e2e;
