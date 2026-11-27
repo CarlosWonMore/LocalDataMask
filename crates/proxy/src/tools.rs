@@ -794,28 +794,14 @@ fn restore_walk(
                         .ok_or(MaskError::CredentialPolicyDenied {
                             reason: "unknown-ref",
                         })?;
-                    if cred.tenant != ctx.token.tenant {
-                        return Err(MaskError::CredentialPolicyDenied {
-                            reason: "cross-tenant",
-                        });
-                    }
-                    if !cred.allowed_tools.iter().any(|t| t == tool) {
-                        return Err(MaskError::CredentialPolicyDenied {
-                            reason: "tool-not-allowed",
-                        });
-                    }
-                    if !cred.allowed_fields.iter().any(|f| f == path) {
-                        return Err(MaskError::CredentialPolicyDenied {
-                            reason: "field-not-allowed",
-                        });
-                    }
-                    if let Some(target) = &policy.target_service {
-                        if target != &cred.target_service {
-                            return Err(MaskError::CredentialPolicyDenied {
-                                reason: "audience-mismatch",
-                            });
-                        }
-                    }
+                    // 租户 / 工具 / 字段 / 目标必填 / 目标一致 / 受众一致：与执行器路径共用同一判定。
+                    crate::credentials::authorize_auth_slot(
+                        cred,
+                        &ctx.token.tenant,
+                        tool,
+                        path,
+                        policy.target_service.as_deref(),
+                    )?;
                     match mode {
                         // 执行器出口：真实秘密只进入本次执行的局部 args 副本。
                         // 仅标签凭据没有秘密材料，必须失败关闭，绝不注入空值。

@@ -255,6 +255,202 @@ fn client_executor_mode_auth_slot_gets_ref_label_not_secret() {
     );
 }
 
+/// 鉴权槽判定测试的公共准备段：脱敏 `credential_registered.json`，
+/// 拿到 REF 占位符（凭据引用）与 PHONE 占位符（普通 PII）。
+///
+/// 必须在替换 `h.registry` 之前调用：脱敏依赖含秘密的默认注册表才能产出 REF 占位符。
+fn mask_credential_fixture(
+    h: &mut Harness,
+    ctx: &ldm_proxy::RequestCtx,
+) -> (Vec<u8>, String, String) {
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/credential_registered.json").unwrap(),
+    );
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let all = tokens(&masked);
+    let ref_token = all.iter().find(|t| t.contains("REF")).unwrap().clone();
+    let phone = all.iter().find(|t| t.contains("PHONE")).unwrap().clone();
+    (masked, ref_token, phone)
+}
+
+/// serve 形态：只装载标签（无秘密材料）的注册表。
+fn label_only_registry(audience: &str, target_service: &str) -> ldm_proxy::CredentialRegistry {
+    let mut labels = ldm_proxy::CredentialRegistry::new();
+    labels.register_label_only(
+        CRED_REG_LABEL,
+        "t1",
+        audience,
+        vec!["crm.push".into()],
+        vec!["headers.authorization".into()],
+        target_service,
+    );
+    labels
+}
+
+/// 客户端恢复被拒绝时必须留下可关联的审计事件（design.md T1「审计含 ToolRejected」）。
+fn assert_client_restore_rejected(h: &Harness) {
+    assert!(
+        h.audit_events().iter().any(|e| {
+            e.action == ldm_core::audit::AuditAction::ToolRejected
+                && e.location.as_deref() == Some("client:crm.push")
+        }),
+        "鉴权槽拒绝必须留 ToolRejected 审计: {:?}",
+        h.audit_events()
+    );
+}
+
+#[test]
+fn auth_slot_without_target_service_is_denied() {
+    // T1：策略省略 target_service 时无法证明受众，客户端路径不得下发 cred/... 标签。
+    let mut h = Harness::new();
+    let ctx = h.open_ctx("c-t1-no-target", &[], "t1-no-target-1");
+    let (masked, ref_token, phone) = mask_credential_fixture(&mut h, &ctx);
+
+    h.policies.get_mut("crm.push").unwrap().target_service = None;
+    h.registry = label_only_registry("crm", "crm");
+
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "t1-no-target-call".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let client = h.chat(&ctx, &masked, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(
+        !got.contains(CRED_REG_LABEL),
+        "缺少 target_service 时不得下发引用标签: {got}"
+    );
+    assert!(got.contains(&ref_token), "拒绝恢复时必须保留占位符: {got}");
+    assert!(h.tool_executions().is_empty(), "代理始终不得本地执行");
+    assert_client_restore_rejected(&h);
+}
+
+#[test]
+fn auth_slot_target_service_mismatch_is_denied() {
+    // T2（回归保护）：策略目标 crm 与凭据目标 billing 不符 -> 拒绝。
+    let mut h = Harness::new();
+    let ctx = h.open_ctx("c-t2-target", &[], "t2-target-1");
+    let (masked, ref_token, phone) = mask_credential_fixture(&mut h, &ctx);
+
+    h.registry = label_only_registry("billing", "billing");
+
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "t2-target-call".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let client = h.chat(&ctx, &masked, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(
+        !got.contains(CRED_REG_LABEL),
+        "目标不符时不得下发引用标签: {got}"
+    );
+    assert!(got.contains(&ref_token), "拒绝恢复时必须保留占位符: {got}");
+    assert!(h.tool_executions().is_empty(), "代理始终不得本地执行");
+
+    // 隔离目标比较：受众与策略目标一致（crm）但凭据目标不同（billing）时，
+    // 受众比较不会兜住这种情况，必须由目标比较本身拒绝。
+    h.registry = label_only_registry("crm", "billing");
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "t2-target-isolated".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let isolated = h.chat(&ctx, &masked, false).unwrap();
+    let isolated = String::from_utf8_lossy(&isolated).into_owned();
+    assert!(
+        !isolated.contains(CRED_REG_LABEL),
+        "受众匹配时也必须按凭据目标拒绝: {isolated}"
+    );
+    assert!(
+        isolated.contains(&ref_token),
+        "拒绝恢复时必须保留占位符: {isolated}"
+    );
+    assert_client_restore_rejected(&h);
+}
+
+#[test]
+fn auth_slot_audience_mismatch_is_denied() {
+    // T3：凭据目标与策略目标一致（crm），但受众是 crm-api -> 必须拒绝。
+    let mut h = Harness::new();
+    let ctx = h.open_ctx("c-t3-audience", &[], "t3-audience-1");
+    let (masked, ref_token, phone) = mask_credential_fixture(&mut h, &ctx);
+
+    h.registry = label_only_registry("crm-api", "crm");
+
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "t3-audience-call".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let client = h.chat(&ctx, &masked, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(
+        !got.contains(CRED_REG_LABEL),
+        "受众不符时不得下发引用标签: {got}"
+    );
+    assert!(got.contains(&ref_token), "拒绝恢复时必须保留占位符: {got}");
+    assert!(h.tool_executions().is_empty(), "代理始终不得本地执行");
+    assert_client_restore_rejected(&h);
+
+    // T6（同源断言）：执行器路径对同一凭据同一目标必须给出同样的拒绝结论。
+    use ldm_proxy::credentials::{CredentialRegistry, ExecContext, ExecutionAdapter};
+
+    struct Adapter(CredentialRegistry);
+    impl ExecutionAdapter for Adapter {
+        fn registry(&self) -> &CredentialRegistry {
+            &self.0
+        }
+    }
+    let exec = Adapter(label_only_registry("crm-api", "crm"));
+    let denied = exec.resolve_secret(
+        CRED_REG_LABEL,
+        &ExecContext {
+            tool: "crm.push",
+            field_path: "headers.authorization",
+            tenant: "t1",
+            target_service: Some("crm"),
+            is_auth_field: true,
+        },
+    );
+    assert!(
+        matches!(
+            denied,
+            Err(ldm_core::error::MaskError::CredentialPolicyDenied { .. })
+        ),
+        "执行器路径必须以同样的理由拒绝受众不符: {denied:?}"
+    );
+}
+
 #[test]
 fn label_only_credential_restores_auth_slot() {
     // 1.5 / S1+S4：serve 只装载标签（无秘密材料）时，客户端执行模式仍能把

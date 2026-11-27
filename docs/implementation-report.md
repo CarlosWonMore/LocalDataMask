@@ -101,6 +101,36 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 
 **边界**：`AuthSlot` 在 serve 下仍失败关闭（未装载凭据注册表），凭据装载留给下一 change。
 
+### 4.3 鉴权槽受众校验的真实路径缺口（2026-11-27，独立复核发现）
+
+**缺口**：鉴权槽存在两套判定。`ExecutionAdapter::resolve_secret` 做了目标必填、目标一致、受众一致
+三条校验；但客户端聊天恢复的真实路径 `restore_walk` 只做了 `if let Some(target)` 的目标比较，
+`target_service` 缺失时整段跳过，且**从未比较 `cred.audience`**。规格 L92 要求“目标服务或受众
+不匹配时恢复失败”，因此这是实现未对齐规格。
+
+**为什么既有测试没抓到**：`acceptance_unknown_credential_target_is_denied` 与
+`mutation_missing_target_skips_audience_check_leaks_secret` 都调用 `resolve_secret`，
+覆盖的是参考适配器；`restore_walk` 分支此前只有正向用例，没有否定用例。
+
+**影响**：当前 serve 只下发标签，缺口不泄露秘密，但会错误下发不该授权的引用标签；
+执行器出口一旦启用，同一缺口会直接注入真值，属跨受众透传。
+
+**修复**：抽出 `credentials::authorize_auth_slot`（租户 → 工具 → 字段 → 目标必填 → 目标一致
+→ 受众一致），`resolve_secret` 与 `restore_walk` 共用；`parse_policy` 在配置期拒绝
+“含 `auth` 字段但缺少 `target_service`” 的工具，启动即 `exit 2`。
+
+**证据**：`executor::auth_slot_without_target_service_is_denied`（红→绿）、
+`auth_slot_audience_mismatch_is_denied`（红→绿，同一用例内含执行器路径的同源断言）、
+`auth_slot_target_service_mismatch_is_denied`（回归保护 + 隔离目标比较）、
+`policy::tests::rejects_auth_field_without_target_service`（红→绿）。
+三项变异（目标必填改跳过、删受众比较、删配置期校验）均实测变红并还原。
+真实 serve 进程：含 `auth` 无 `target_service` 的策略 → `exit 2`；三值一致配置两轮闭环 →
+客户端拿到 `cred/local/crm` 与恢复后的手机号，上游零明文。
+
+**验证边界（如实记录）**：serve 不持有秘密，“受众不符 → 拒绝”在进程外无法观测——
+模型只能回显标签，拒绝与放行得到的字符串相同。该分支由引擎级测试与变异负对照覆盖，
+进程级只验证正向放行与配置期失败关闭。
+
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
 | 摘除的保护 | 变异测试 | 复现的危险 |

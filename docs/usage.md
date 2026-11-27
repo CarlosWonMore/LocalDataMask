@@ -71,10 +71,13 @@ $env:LDM_TOOL_POLICY = '{"tools":{"crm.push":{"target_service":"crm","fields":{"
 | 取值 | 语义 |
 | --- | --- |
 | `pii` | 普通敏感值恢复为明文（客户端必须持有真值才能调通业务接口） |
-| `auth` | 只恢复成 `cred/...` 引用标签；serve 尚未装载凭据注册表，本 release 会失败关闭（保留占位符 + 审计 `ToolRejected`） |
+| `auth` | 只恢复成 `cred/...` 引用标签；需同时配置 `--credentials` 装载标签元数据，否则恢复失败（保留占位符 + 审计 `ToolRejected`） |
 | `forbidden` | 出现占位符即拒绝执行。**未列出的字段默认就是它** |
 
 - 配置非法（未知策略值、未知键、畸形 JSON、文件读不到）→ 启动即 `exit 2`，不静默降级；
+- **含 `auth` 字段的工具必须声明 `target_service`**：缺少时启动即 `exit 2`
+  （`tools.<name>.target_service: 含 auth 字段时必须声明目标服务`）。目标服务是受众校验的依据，
+  缺失时无法证明这次调用要去哪，代理不会用凭据自身的目标代填；
 - 未配置 → 启动打印明确警告，说明 tool_calls 参数不会恢复；
 - 字段键是点路径，嵌套对象写成 `headers.authorization`；
 - 实测（2026-11-27）：`--tool-policy` + 外部 OpenAI 客户端两轮工具闭环，客户端拿到

@@ -166,6 +166,50 @@ impl Credential {
     }
 }
 
+/// 鉴权槽的统一判定：客户端恢复路径与执行器路径必须共用。
+/// 目标服务缺失视为无法证明受众，直接拒绝，不得回退到凭据自身的 target_service。
+pub fn authorize_auth_slot(
+    cred: &Credential,
+    tenant: &str,
+    tool: &str,
+    field_path: &str,
+    target_service: Option<&str>,
+) -> Result<(), MaskError> {
+    if cred.tenant != tenant {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "cross-tenant",
+        });
+    }
+    if !cred.allowed_tools.iter().any(|t| t == tool) {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "tool-not-allowed",
+        });
+    }
+    if !cred.allowed_fields.iter().any(|f| f == field_path) {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "field-not-allowed",
+        });
+    }
+    let Some(target) = target_service else {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "unknown-target",
+        });
+    };
+    // 目标一致（禁止跨服务透传令牌）
+    if target != cred.target_service {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "audience-mismatch",
+        });
+    }
+    // 受众一致：凭据签发受众必须覆盖本次调用目标，受众与目标分离时同样不得放行。
+    if target != cred.audience {
+        return Err(MaskError::CredentialPolicyDenied {
+            reason: "audience-mismatch",
+        });
+    }
+    Ok(())
+}
+
 /// 执行目标上下文：由可信执行器在解析引用时校验。
 pub struct ExecContext<'a> {
     pub tool: &'a str,
@@ -191,42 +235,14 @@ pub trait ExecutionAdapter {
             .ok_or(MaskError::CredentialPolicyDenied {
                 reason: "unknown-ref",
             })?;
-        // 租户一致
-        if c.tenant != ctx.tenant {
-            return Err(MaskError::CredentialPolicyDenied {
-                reason: "cross-tenant",
-            });
-        }
-        // 工具白名单
-        if !c.allowed_tools.iter().any(|t| t == ctx.tool) {
-            return Err(MaskError::CredentialPolicyDenied {
-                reason: "tool-not-allowed",
-            });
-        }
-        // 字段白名单 + 仅鉴权字段
-        if !ctx.is_auth_field || !c.allowed_fields.iter().any(|f| f == ctx.field_path) {
+        // 字段白名单 + 仅鉴权字段（凭据只允许注入鉴权槽）
+        if !ctx.is_auth_field {
             return Err(MaskError::CredentialPolicyDenied {
                 reason: "field-not-auth-slot",
             });
         }
-        // 目标服务必填：未声明目标的调用方无法证明受众，一律拒绝（禁止 Option::None 绕过）。
-        let Some(target) = ctx.target_service else {
-            return Err(MaskError::CredentialPolicyDenied {
-                reason: "unknown-target",
-            });
-        };
-        // 目标一致（禁止跨服务透传令牌）
-        if target != c.target_service {
-            return Err(MaskError::CredentialPolicyDenied {
-                reason: "audience-mismatch",
-            });
-        }
-        // 受众一致：凭据签发受众必须覆盖本次调用目标，受众与目标分离时同样不得放行。
-        if target != c.audience {
-            return Err(MaskError::CredentialPolicyDenied {
-                reason: "audience-mismatch",
-            });
-        }
+        // 租户 / 工具 / 字段 / 目标必填 / 目标一致 / 受众一致：与客户端恢复路径共用同一判定。
+        authorize_auth_slot(c, ctx.tenant, ctx.tool, ctx.field_path, ctx.target_service)?;
         c.secret
             .as_ref()
             .map(|s| s.as_slice().to_vec())

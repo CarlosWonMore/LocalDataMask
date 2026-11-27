@@ -66,6 +66,12 @@ pub fn parse_policy(text: &str) -> Result<HashMap<String, ToolPolicy>, String> {
             map.insert(path.clone(), policy);
         }
 
+        if target_service.is_none() && map.values().any(|p| matches!(p, &FieldPolicy::AuthSlot)) {
+            return Err(format!(
+                "{base}.target_service: 含 auth 字段时必须声明目标服务"
+            ));
+        }
+
         out.insert(
             name.clone(),
             ToolPolicy {
@@ -127,5 +133,16 @@ mod tests {
         let text = r#"{"tool":{"crm.push":{"fields":{}}}}"#;
         let err = parse_policy(text).expect_err("未知顶层键必须报错");
         assert!(err.contains("tool"), "错误应指出未知键: {err}");
+    }
+
+    #[test]
+    fn rejects_auth_field_without_target_service() {
+        // T5：含 auth 字段却缺少 target_service 的工具无法证明受众，启动期即拒绝。
+        let text = r#"{"tools":{"crm.push":{"fields":{"headers.authorization":"auth"}}}}"#;
+        let err = parse_policy(text).expect_err("含 auth 字段但缺 target_service 必须报错");
+        assert!(
+            err.contains("tools.crm.push.target_service"),
+            "错误应定位到工具: {err}"
+        );
     }
 }
