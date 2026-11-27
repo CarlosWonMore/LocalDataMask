@@ -102,12 +102,15 @@
 | tool-calling | 工具结果再次进入模型前脱敏 | 工具返回客户资料 | `ldm-itest e2e::mock_mcp_tools_call_control_fields_untouched(结果再脱敏断言)` | 通过 |
 | tool-calling | 工具结果再次进入模型前脱敏 | 下一轮模型引用工具结果中的占位符 | `同上(re_tok contains phone: 跨轮同 token)` | 通过 |
 | tool-calling | 工具执行原子失败语义 | 并行调用中一项校验失败 | `ldm-itest e2e::unauthorized_tool_and_non_whitelisted_field_denied(拒绝项不执行、其余轮次继续、不伪装成功)` | 通过 |
+| tool-calling | 历史工具调用参数纳入请求脱敏 | 助手消息只带工具调用 | `ldm-itest e2e::assistant_tool_args_without_content_field_is_masked` | 通过 |
+| tool-calling | 历史工具调用参数纳入请求脱敏 | 工具执行后的历史被再次上送 | `ldm-itest e2e::assistant_tool_args_masking_is_idempotent; 真实 CodeBuddy 端到端 tool_loop_test.py plain=[]` | 通过 |
+| tool-calling | 历史工具调用参数纳入请求脱敏 | 带 content 的助手消息行为不变 | `ldm-itest 全量回归 187 passed（既有请求脱敏用例输入均带 content）` | 通过 |
 
 ## 汇总
 
-- 通过: 85
+- 通过: 88
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 94
+- 总计: 97

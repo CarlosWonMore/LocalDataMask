@@ -107,6 +107,10 @@ M = {
  ("protocol-codec", "必填字段缺失按协议拒绝"): ("ldm-itest anthropic::a7_missing_max_tokens_rejected", "通过"),
  ("protocol-codec", "文本跨帧回填"): ("ldm-itest anthropic::s1_anthropic_text_delta_restores_split_placeholder", "通过"),
  ("protocol-codec", "并行工具调用不串参数"): ("ldm-itest anthropic::s2_two_tool_calls_accumulate_independently_in_index_order", "通过"),
+ ("tool-calling", "助手消息只带工具调用"): ("ldm-itest e2e::assistant_tool_args_without_content_field_is_masked", "通过"),
+ ("tool-calling", "工具执行后的历史被再次上送"): ("ldm-itest e2e::assistant_tool_args_masking_is_idempotent; 真实 CodeBuddy 端到端 tool_loop_test.py plain=[]", "通过"),
+ ("tool-calling", "带 content 的助手消息行为不变"): ("ldm-itest 全量回归 187 passed（既有请求脱敏用例输入均带 content）", "通过"),
+
  ("protocol-codec", "参数完整后下发可执行帧"): ("ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames", "通过"),
 }
 

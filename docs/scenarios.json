@@ -468,5 +468,20 @@
   "capability": "tool-calling",
   "requirement": "工具执行原子失败语义",
   "scenario": "并行调用中一项校验失败"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "历史工具调用参数纳入请求脱敏",
+  "scenario": "助手消息只带工具调用"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "历史工具调用参数纳入请求脱敏",
+  "scenario": "工具执行后的历史被再次上送"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "历史工具调用参数纳入请求脱敏",
+  "scenario": "带 content 的助手消息行为不变"
  }
 ]
