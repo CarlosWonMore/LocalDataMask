@@ -254,3 +254,58 @@ fn client_executor_mode_auth_slot_gets_ref_label_not_secret() {
         "客户端为执行者时代理不得本地执行"
     );
 }
+
+#[test]
+fn policy_json_drives_client_arg_restore() {
+    // 从策略 JSON 装载入口打通：配置里的字段策略必须真正驱动客户端参数恢复。
+    const POLICY: &str = r#"{
+      "tools": {
+        "crm.push": {
+          "target_service": "crm",
+          "fields": { "receiver_phone": "pii" }
+        }
+      }
+    }"#;
+    let mut h = Harness::new();
+    h.policies = ldm_proxy::policy::parse_policy(POLICY).expect("策略应解析成功");
+
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/basic_pii.json").unwrap(),
+    );
+    let ctx = h.open_ctx("c-policy-a", &[], "policy-a-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let phone = tokens(&masked)
+        .into_iter()
+        .find(|t| t.contains("PHONE"))
+        .unwrap();
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "policy-call".into(),
+            "crm.push".into(),
+            format!(r#"{{"receiver_phone":"{phone}"}}"#),
+        )],
+    )));
+    let client = h.chat(&ctx, &body, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(
+        got.contains(PHONE_A),
+        "配置的策略应把占位符恢复成可执行参数: {got}"
+    );
+    assert!(
+        h.tool_executions().is_empty(),
+        "客户端为执行者时代理不得本地执行"
+    );
+    let up = h.upstream_requests();
+    let last = String::from_utf8_lossy(&up[up.len() - 1].body).into_owned();
+    assert!(!last.contains(PHONE_A), "上游请求不得出现明文: {last}");
+}

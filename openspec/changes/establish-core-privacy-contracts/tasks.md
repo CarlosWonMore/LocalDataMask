@@ -52,7 +52,7 @@
 
 ## 7. 集成验证与交付
 
-- [x] 7.1 运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`，保留完整命令、版本、退出码和汇总结果，任何失败不得勾选。（独立验收新增 6 项失败后重开；项目方 2026-11-27 独立复跑：FMT=0、CLIPPY=0、TEST=152 passed/0 failed，rustc 1.100.0，8 项修复复核后再跑仍绿）
+- [x] 7.1 运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`，保留完整命令、版本、退出码和汇总结果，任何失败不得勾选。（独立验收新增 6 项失败后重开；项目方 2026-11-27 独立复跑：FMT=0、CLIPPY=0、TEST=158 passed/0 failed（含三轮补测 6 条），rustc 1.100.0）
 - [x] 7.2 独立重放全部 SSE fixtures 和 E2E，并扫描工作区日志、测试输出和审计事件；以原始秘密零出现、工具实际输入正确、上游请求无原始秘密为完成判据。（项目方 2026-11-27 独立重放：`cargo test --workspace` 覆盖 e2e/e2e_gap/leak_scan/mutation/data_governance；serve 联调独立复跑 `mini_upstream` + `serve` + POST：上游请求 1 次、body 仅见 `[[MASK:PHONE:MGPLEYXL]]` 等占位符、三项原值零命中、客户端回填明文成功）
 - [x] 7.3 完成需求追踪矩阵和实施报告，逐项链接测试证据、列出未实现非目标与已知限制；以六个 capability 的所有 Scenario 均有通过证据或明确阻塞原因作为交付判据。
 - [x] 7.4 将变更提交给项目方独立验收，不在实施侧自行 archive；以交付 commit、工作区状态、测试命令和变异负对照清单可供复核为完成判据。（2026-11-27 交付 commit `2d337e7`，工作区干净；门禁计数与变异清单见 `acceptance.md` §6 与本文件 8.x。归档结论仍由项目方出具，实施侧未 archive）
@@ -67,6 +67,7 @@
 - [x] 8.6 在公共引擎边界清理所有上游错误响应；以 `acceptance_upstream_error_body_is_sanitized_at_engine_boundary` 通过且 HTTP/mock 两种上游均不泄露为完成判据。
 - [x] 8.7 更新使用文档、实施报告和 `acceptance.md` 复验结果；以 6 项新增验收、原有 136 项测试、fmt、clippy、变异负对照及 OpenSpec strict 全部通过为完成判据。
 - [x] 8.8 补「客户端执行模式 AuthSlot 只下发引用标签」回归测试（6.4 的防护此前无任何测试覆盖，`demo` 走代理模式也验证不到）；以 `executor::client_executor_mode_auth_slot_gets_ref_label_not_secret` 通过、且把 `RestoreMode::Client` 改为写 `secret_view()` 时该测试变红为完成判据。（项目方变异复验：变红 3 passed/1 failed，还原后 4 passed）
+- [x] 8.9 补「恢复后参数必须通过声明 Schema」的守卫测试，并给 serve 补工具策略装载入口（`--tool-policy <file>` / `LDM_TOOL_POLICY`）：此前 serve 的 policies 为空，客户端收到的工具参数永远是占位符，真实接入无法执行；以 `executor::restored_args_must_pass_declared_schema`、`executor::policy_json_drives_client_arg_restore` 通过，外部客户端两轮闭环实测客户端拿到真值、上游零明文，非法/冲突配置 `exit 2` 为完成判据。（项目方实测：VERDICT PASS；两处变异分别命中 `executor.rs:196`、`executor.rs:300`）
 
 ## Workflow follow-up
 

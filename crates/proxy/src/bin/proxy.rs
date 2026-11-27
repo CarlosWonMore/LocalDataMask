@@ -6,7 +6,9 @@
 //! 行为：接收 /v1/chat/completions（JSON），执行请求脱敏与响应回填；
 //! 上游鉴权头来自 --upstream-key（受保护传输通道配置，仅入头、不入检测链路）。
 //! 首发工具闭环在受控执行器（localdatamask-cli demo）中演示；
-//! serve 模式对 tool_calls 透传 masked 参数且不本地执行（无注册 runtime）。
+//! serve 模式不本地执行 tool_calls（无注册 runtime），但会按工具策略
+//! （--tool-policy <file> 或 LDM_TOOL_POLICY 内联 JSON）把 masked 参数恢复成
+//! 客户端可执行的形态后下发。未配置策略时不恢复，参数保持占位符。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -38,7 +40,7 @@ fn main() {
 }
 
 fn usage() {
-    eprintln!("localdatamask-proxy <serve> [--listen 127.0.0.1:8788] [--upstream host:port] [--upstream-key sk-...] [--master-key-env LDM_MASTER] [--trust-header x-session-id]");
+    eprintln!("localdatamask-proxy <serve> [--listen 127.0.0.1:8788] [--upstream host:port] [--upstream-key sk-...] [--master-key-env LDM_MASTER] [--trust-header x-session-id] [--tool-policy <file>]");
 }
 
 fn flag<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
@@ -47,6 +49,60 @@ fn flag<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
         .and_then(|i| args.get(i + 1))
         .map(String::as_str)
         .unwrap_or(default)
+}
+
+/// 返回 Some(值) 表示该 flag 出现过；值缺失时返回空串由调用方判错。
+fn opt_flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == name)
+        .map(|i| args.get(i + 1).map(String::as_str).unwrap_or(""))
+}
+
+/// 装载工具策略：`--tool-policy <file>` 与 `LDM_TOOL_POLICY` 二选一。
+/// 解析或读取失败一律 exit 2，不做静默降级。
+fn load_tool_policies(args: &[String]) -> std::collections::HashMap<String, ToolPolicy> {
+    let from_file = opt_flag(args, "--tool-policy");
+    let from_env = std::env::var("LDM_TOOL_POLICY").ok();
+    let from_env = from_env.as_deref().filter(|s| !s.trim().is_empty());
+
+    let (text, source) = match (from_file, from_env) {
+        (Some(_), Some(_)) => {
+            eprintln!("错误: --tool-policy 与 LDM_TOOL_POLICY 同时设置，请只保留一个。");
+            std::process::exit(2);
+        }
+        (Some(""), None) => {
+            eprintln!("错误: --tool-policy 缺少文件路径。");
+            std::process::exit(2);
+        }
+        (Some(path), None) => match std::fs::read_to_string(path) {
+            Ok(t) => (t, "file"),
+            Err(e) => {
+                eprintln!("错误: 读取工具策略文件 {path} 失败: {e}");
+                std::process::exit(2);
+            }
+        },
+        (None, Some(inline)) => (inline.to_string(), "env"),
+        (None, None) => {
+            eprintln!(
+                "警告: 未配置工具策略，客户端执行模式下的 tool_calls 参数将保持占位符、无法执行。用 --tool-policy <file> 或 LDM_TOOL_POLICY 配置。"
+            );
+            return std::collections::HashMap::new();
+        }
+    };
+
+    match ldm_proxy::policy::parse_policy(&text) {
+        Ok(policies) => {
+            eprintln!(
+                "已装载工具策略：{} 个工具（来源：{source}）",
+                policies.len()
+            );
+            policies
+        }
+        Err(e) => {
+            eprintln!("错误: 工具策略解析失败: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 struct NoTools;
@@ -98,7 +154,7 @@ fn run_serve(args: &[String]) {
     }
     let engine = Engine::new(cfg, KeyRing::new(master.into_bytes()));
     let registry = CredentialRegistry::new();
-    let policies: std::collections::HashMap<String, ToolPolicy> = std::collections::HashMap::new();
+    let policies = load_tool_policies(args);
     let auth_hdr = upstream_key.map(|k| ("authorization".to_string(), format!("Bearer {k}")));
 
     let listener = match http::bind(&listen) {

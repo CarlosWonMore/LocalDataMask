@@ -87,6 +87,20 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 默认开启会让未声明 Schema 的现有接入直接失败；默认客户端执行则代理不产生任何本地副作用，
 符合“不得双执行”的验收要求。既有代理执行用例已显式改为 `with_proxy_execution()` 并声明 Schema。
 
+### 4.2 serve 工具策略装载入口（2026-11-27，项目方联调后补）
+
+**缺口**：`proxy.rs` 的 `policies` 为空，`ClientArgsRestorer` 对所有字段走 `Forbidden`，
+恢复一律失败 → `tools.rs:263` 静默保留占位符。外部客户端实测拿到 `[[MASK:PHONE:...]]`，
+业务调用必然失败。测试未发现的原因：`Harness::seed_policies()` 让所有 Engine 测试都在
+“已有策略”前提下运行，serve 装配层没有等价覆盖。
+
+**修复**：新增 `policy::parse_policy`（纯函数、失败关闭）+ serve 的 `--tool-policy <file>` /
+`LDM_TOOL_POLICY` 装载入口；未配置时打印明确警告，非法配置 `exit 2`。
+新增 `executor::policy_json_drives_client_arg_restore`，`parse_policy` 恒返回空表时该测试
+在 `executor.rs:300` 变红。
+
+**边界**：`AuthSlot` 在 serve 下仍失败关闭（未装载凭据注册表），凭据装载留给下一 change。
+
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
 | 摘除的保护 | 变异测试 | 复现的危险 |
@@ -106,8 +120,8 @@ docs/traceability.md                 74 Scenario → 132 行内测试引用（�
 | --- | --- | --- |
 | 目标必填 | `ctx.target_service` 回退为 `Some("crm")` | `credentials::tests::unknown_exec_target_is_denied` |
 | audience 参与判定 | `if target != c.audience` 恒假 | `credentials::tests::audience_field_participates_in_decision` |
-| 压缩实际失效 | `invalidate_stale_generations` 换成 `g as usize` | `acceptance_compaction_invalidates_actual_reuse_records` |
-| 复用查询绑定代次 | 代次恒为 0 | `acceptance_compaction_invalidates_actual_reuse_records` |
+| 复用查询绑定代次（真正的安全判据，`reuse.rs:140`） | 代次比较恒不成立 | `acceptance_compaction_invalidates_actual_reuse_records`（项目方实测红） |
+| ~~压缩实际失效~~（口径更正 2026-11-27） | 不调用 `invalidate_stale_generations` | **无测试变红**：它是内存清理，不是安全判据；复用已被代次比较阻断。原表把它列为安全负对照，表述不准 |
 | 缺 Schema 失败关闭 | 缺 Schema 时用空 object schema 兜底 | `executor::proxy_executor_requires_declared_schema_fail_closed` |
 | 非流式客户端恢复 | `client_restore` 置 None | `acceptance_nonstream_client_receives_executable_tool_arguments` |
 | SSE 客户端恢复 | `with_client_restore(..., None)` | `acceptance_stream_client_receives_executable_tool_arguments` |

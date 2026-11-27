@@ -40,6 +40,46 @@ target\debug\localdatamask-proxy.exe serve --listen 127.0.0.1:8788 --upstream <h
 - 验收过的联调路径（仓库内可重放）：
   `python tools\mini_upstream.py 14430` + serve + POST，上游仅见占位符、响应回填（见实施报告 §E2E-serve）。
 
+### 2.1 工具策略（客户端执行模式必配）
+
+**不配置策略时，serve 一个工具参数都不会恢复**：客户端收到 `[[MASK:...]]` 占位符，拿去调业务接口必然失败。
+必须在启动时显式声明「哪些字段允许恢复」。
+
+`policies.json`：
+
+```json
+{
+  "tools": {
+    "crm.push": {
+      "target_service": "crm",
+      "fields": {
+        "receiver_phone": "pii",
+        "headers.authorization": "auth",
+        "note": "forbidden"
+      }
+    }
+  }
+}
+```
+
+```powershell
+target\debug\localdatamask-proxy.exe serve --listen 127.0.0.1:8788 --upstream <host:port> --tool-policy policies.json
+# 或内联（与 --tool-policy 二选一，同时设置会 exit 2）
+$env:LDM_TOOL_POLICY = '{"tools":{"crm.push":{"target_service":"crm","fields":{"receiver_phone":"pii"}}}}'
+```
+
+| 取值 | 语义 |
+| --- | --- |
+| `pii` | 普通敏感值恢复为明文（客户端必须持有真值才能调通业务接口） |
+| `auth` | 只恢复成 `cred/...` 引用标签；serve 尚未装载凭据注册表，本 release 会失败关闭（保留占位符 + 审计 `ToolRejected`） |
+| `forbidden` | 出现占位符即拒绝执行。**未列出的字段默认就是它** |
+
+- 配置非法（未知策略值、未知键、畸形 JSON、文件读不到）→ 启动即 `exit 2`，不静默降级；
+- 未配置 → 启动打印明确警告，说明 tool_calls 参数不会恢复；
+- 字段键是点路径，嵌套对象写成 `headers.authorization`；
+- 实测（2026-11-27）：`--tool-policy` + 外部 OpenAI 客户端两轮工具闭环，客户端拿到
+  `{"receiver_phone":"13800000002"}`，上游两轮请求零明文。
+
 ## 3. CLI 工具箱
 
 ```powershell
@@ -57,7 +97,7 @@ cargo run -q -p ldm-cli -- roundtrip --file fixtures\requests\basic_pii.json    
 | `credential_ref` | 需受控执行器配合；未改造的第三方工具不保证理解；本 release 只有 mock 执行器证明语义 |
 | 工具参数 | 完整前不执行；恢复后必须过 JSON Schema；未知 token/非白名单字段 = 拒绝 |
 | **唯一执行者** | 默认 `ToolExecutor::Client`：代理只恢复参数并下发，**零本地执行**。需要代理执行时必须显式 `with_proxy_executor()`，且请求须声明该工具 Schema |
-| **客户端执行出口** | 非流式与 SSE 同源：参数按字段策略恢复为可执行形态；鉴权槽只给 `cred/...` 引用标签，真实秘密永不出代理进程 |
+| **客户端执行出口** | 非流式与 SSE 同源：参数按字段策略恢复为可执行形态；鉴权槽只给 `cred/...` 引用标签，真实秘密永不出代理进程。serve 形态必须先配 `--tool-policy`（见 §2.1），否则参数保持占位符 |
 | **缺 Schema** | 代理执行分支失败关闭：`invalid_tool_json`，零工具副作用（不猜、不放行） |
 | **上游错误体** | 在公共引擎边界清理：已知原值换回占位符、残余再脱敏，无法清理则折叠为 `upstream_error` |
 | **压缩信号** | 推进前缀代次**并实际移除**旧代次复用记录；vault 与 token 映射保留，压缩后回填仍可用 |

@@ -123,3 +123,65 @@ openspec validate establish-core-privacy-contracts --strict --json   passed=1, f
   「用标签换真值」这一步，否则无法鉴权（`credential_ref` 对执行器的依赖）。
 - 云端托管的第三方客户端不适用上述边界：其收到的明文 PII 会离开本机，接入前须另行评估。
 
+## 7. 项目方第三轮独立联调（2026-11-27）：serve 形态工具闭环缺口
+
+### 7.1 变异负对照补齐（剩余 5 项，逐项摘除保护后复跑）
+
+| 项 | 摘除的保护 | 复跑结果 |
+| --- | --- | --- |
+| M1 | `SecurityFix` 当 Routine 处理 | 红：`e2e::security_fix_upgrade_blocks_stale_hits` FAILED |
+| M2 | 非白名单字段放行（不拒绝） | 红：`e2e::unauthorized_tool_and_non_whitelisted_field_denied` FAILED |
+| M3 | `deny_secrets` 分支短路 | 红：`mutation_allowing_text_secret_expansion_leaks_key` FAILED |
+| M4 | 摘除恢复后 `schema::validate` 调用 | **全绿 152 passed → 该调用点此前无任何守卫** |
+| M5 | 摘除复用查询的代次比较（`reuse.rs:140`） | 红：`acceptance_compaction_invalidates_actual_reuse_records` FAILED |
+
+两项口径更正：
+
+- **M4 是真缺口**：已补 `executor::restored_args_must_pass_declared_schema`（commit `4dc061e`）。
+  项目方复验：摘掉校验 → `executor.rs:196` 变红；还原 → 5 passed。
+- **M5 的保护点在 `reuse.rs`，不在 `pipeline.rs`**：摘除 `Engine::note_compaction` 里的
+  `invalidate_stale_generations` **不会**让任何测试变红——它是内存清理；阻止复用的真正判据是
+  `reuse.rs:140` 的 `record.prefix_generation != prefix_generation`，该判据有守卫（摘除必红）。
+  原实施报告 §5.1 把前者列为安全负对照，表述不准，已更正。
+
+### 7.2 外部客户端联调（真实 HTTP 进程，非 harness）
+
+用外部 OpenAI 客户端（Python，两轮工具闭环）对 `serve` + `mini_upstream` 实测：
+
+```text
+修复前：client got {"receiver_phone":"[[MASK:PHONE:OZUSY72Q]]"}  → 客户端无法执行
+根因  ：proxy.rs 的 policies 为空 → ClientArgsRestorer 对所有字段走 Forbidden
+        → 恢复失败 → tools.rs:263 静默保留占位符（仅记审计）
+实验  ：临时塞入 crm.push.receiver_phone=RestorePii 后，同一客户端拿到 "13800000002"，VERDICT PASS
+```
+
+**为什么测试没抓到**：`Harness` 自带 `seed_policies()`，所有 Engine 测试都在「已有策略」前提下跑；
+serve 的装配层没有等价覆盖，A1/A2 的修复只在 Engine 层被验证过。
+
+**影响**：不是泄露，是可用性硬伤——proposal 的核心主张（模型看不到原值、本地工具仍能正确执行）
+在 serve 上只成立一半，且是静默降级。
+
+### 7.3 修复：serve 工具策略装载入口（tasks 8.9）
+
+| 改动 | 内容 |
+| --- | --- |
+| 新增 | `crates/proxy/src/policy.rs::parse_policy`（纯函数；未知键/未知取值/畸形 JSON 一律报错，4 条单测） |
+| `proxy.rs` | `--tool-policy <file>` 与 `LDM_TOOL_POLICY`（二选一，同设即 exit 2）；读/解析失败 exit 2；未配置打印明确警告 |
+| 测试 | `executor::policy_json_drives_client_arg_restore`（配置驱动恢复；`parse_policy` 恒返回空表时该测试在 `executor.rs:300` 变红） |
+| 边界 | 未知策略值 / 双配置 / 文件不存在 → 均 `exit 2` 且错误信息定位到具体键；未配置 → 警告后正常监听 |
+
+实测证据：
+
+```text
+policy_arg: ['--tool-policy', '.cli-runs\policy.demo.json']
+round1 tool_call args: {"receiver_phone":"13800000002"}     ← 客户端可执行
+upstream_rounds_with_plain_phone: []                        ← 上游两轮零明文
+VERDICT: PASS
+```
+
+### 7.4 结论
+
+serve 形态下的工具闭环（普通 PII 恢复）已可用；`AuthSlot` 仍失败关闭——serve 未装载凭据注册表，
+凭据装载涉及密钥管理，保持为下一 change 的范围。门禁终值：`cargo test --workspace` 158 passed / 0 failed，
+fmt 0、clippy 0、`openspec validate --strict` passed。
+
