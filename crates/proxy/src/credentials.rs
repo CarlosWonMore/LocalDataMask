@@ -18,7 +18,8 @@ pub struct Credential {
     pub ref_label: String,
     pub tenant: String,
     pub audience: String,
-    secret: Zeroizing<Vec<u8>>,
+    /// 秘密材料；服务形态的仅标签装载为 `None`（代理不持有秘密）
+    secret: Option<Zeroizing<Vec<u8>>>,
     /// 允许调用该凭据的工具集合
     pub allowed_tools: Vec<String>,
     /// 允许注入的字段路径（如 "headers.authorization"）
@@ -67,7 +68,42 @@ impl CredentialRegistry {
             ref_label: ref_label.clone(),
             tenant: tenant.clone(),
             audience: audience.clone(),
-            secret: Zeroizing::new(secret.as_ref().to_vec()),
+            secret: Some(Zeroizing::new(secret.as_ref().to_vec())),
+            allowed_tools,
+            allowed_fields,
+            target_service: target_service.into(),
+            generation: 0,
+        };
+        let out = CredentialRef {
+            label: ref_label.clone(),
+            tenant,
+            audience,
+        };
+        self.by_label.insert(ref_label, cr);
+        out
+    }
+
+    /// 仅标签注册：只装元数据（租户/受众/目标服务/允许工具与字段），不含秘密材料。
+    ///
+    /// 服务形态（serve）用它在客户端执行模式下完成鉴权槽校验；执行器侧的
+    /// `resolve_secret` 对这类凭据失败关闭（`no-secret-material`）。
+    pub fn register_label_only(
+        &mut self,
+        ref_label: impl Into<String>,
+        tenant: impl Into<String>,
+        audience: impl Into<String>,
+        allowed_tools: Vec<String>,
+        allowed_fields: Vec<String>,
+        target_service: impl Into<String>,
+    ) -> CredentialRef {
+        let ref_label = ref_label.into();
+        let tenant = tenant.into();
+        let audience = audience.into();
+        let cr = Credential {
+            ref_label: ref_label.clone(),
+            tenant: tenant.clone(),
+            audience: audience.clone(),
+            secret: None,
             allowed_tools,
             allowed_fields,
             target_service: target_service.into(),
@@ -87,10 +123,11 @@ impl CredentialRegistry {
     }
 
     /// 按秘密原文反查引用标签（脱敏分流用：已注册 -> REF）。
+    /// 仅标签凭据没有秘密材料，必须跳过，否则会被误判为已注册。
     pub fn find_label_for_secret(&self, secret: &[u8]) -> Option<String> {
         self.by_label
             .iter()
-            .find(|(_, c)| c.secret.as_slice() == secret)
+            .find(|(_, c)| c.secret.as_ref().is_some_and(|s| s.as_slice() == secret))
             .map(|(k, _)| k.clone())
     }
 
@@ -106,23 +143,26 @@ impl CredentialRegistry {
             .ok_or(MaskError::CredentialPolicyDenied {
                 reason: "rotate-unknown-ref",
             })?;
-        c.secret = Zeroizing::new(new_secret.as_ref().to_vec());
+        c.secret = Some(Zeroizing::new(new_secret.as_ref().to_vec()));
         c.generation += 1;
         Ok(c.generation)
     }
 
     /// 该秘密文本是否已注册（脱敏分流：已注册 → REF 占位符，未注册 → 阻断）。
     pub fn is_registered_secret(&self, raw_secret: &[u8]) -> bool {
-        self.by_label
-            .values()
-            .any(|c| c.secret.as_slice() == raw_secret)
+        self.by_label.values().any(|c| {
+            c.secret
+                .as_ref()
+                .is_some_and(|s| s.as_slice() == raw_secret)
+        })
     }
 }
 
 impl Credential {
     /// 受控取用：仅执行路径调用；返回的秘密只在该次执行局部存活。
-    pub fn secret_view(&self) -> Vec<u8> {
-        self.secret.as_slice().to_vec()
+    /// 仅标签凭据没有秘密材料，返回 `None`（调用方必须失败关闭）。
+    pub fn secret_view(&self) -> Option<Vec<u8>> {
+        self.secret.as_ref().map(|s| s.as_slice().to_vec())
     }
 }
 
@@ -187,7 +227,12 @@ pub trait ExecutionAdapter {
                 reason: "audience-mismatch",
             });
         }
-        Ok(c.secret.as_slice().to_vec())
+        c.secret
+            .as_ref()
+            .map(|s| s.as_slice().to_vec())
+            .ok_or(MaskError::CredentialPolicyDenied {
+                reason: "no-secret-material",
+            })
     }
 }
 
@@ -381,6 +426,40 @@ mod tests {
         assert!(!r.is_registered_secret(b"sk-live-secret-9999"));
         // 模型侧标签保持：ref 仍可查询
         assert!(r.get("cred/stripe-main").is_some());
+    }
+
+    #[test]
+    fn label_only_cannot_yield_secret() {
+        // S3：仅标签凭据没有秘密材料，执行器侧解析必须失败关闭。
+        let mut r = CredentialRegistry::new();
+        r.register_label_only(
+            "cred/label-only",
+            "t1",
+            "stripe",
+            vec!["charge.create".into()],
+            vec!["headers.authorization".into()],
+            "stripe",
+        );
+        let a = Adapter(r);
+        let e = a.resolve_secret(
+            "cred/label-only",
+            &ExecContext {
+                tool: "charge.create",
+                field_path: "headers.authorization",
+                tenant: "t1",
+                target_service: Some("stripe"),
+                is_auth_field: true,
+            },
+        );
+        assert!(
+            matches!(
+                e,
+                Err(MaskError::CredentialPolicyDenied {
+                    reason: "no-secret-material"
+                })
+            ),
+            "仅标签凭据不得返回空值或占位符: {e:?}"
+        );
     }
 
     #[test]

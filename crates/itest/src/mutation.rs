@@ -432,7 +432,11 @@ fn mutation_missing_target_skips_audience_check_leaks_secret() {
         is_auth_field: true,
     };
     // 负对照：旧实现（None 跳过比较）会把秘密交给未知目标
-    let old_behaviour = a.registry().get("cred/t1/crm").map(|c| c.secret_view());
+    // secret_view 在「仅标签凭据」改动后返回 Option：and_then 展平一层，断言本身不变。
+    let old_behaviour = a
+        .registry()
+        .get("cred/t1/crm")
+        .and_then(|c| c.secret_view());
     assert_eq!(
         old_behaviour.as_deref(),
         Some(CRED_REG.as_bytes()),

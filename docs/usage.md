@@ -80,6 +80,42 @@ $env:LDM_TOOL_POLICY = '{"tools":{"crm.push":{"target_service":"crm","fields":{"
 - 实测（2026-11-27）：`--tool-policy` + 外部 OpenAI 客户端两轮工具闭环，客户端拿到
   `{"receiver_phone":"13800000002"}`，上游两轮请求零明文。
 
+### 2.2 凭据标签（鉴权槽必配）
+
+带 `headers.authorization` 这类鉴权槽的工具调用，光有策略不够：代理还要先校验「这个标签是否存在、
+是否允许用于该工具 / 字段 / 目标服务」。这一步查的是凭据注册表，serve 默认是空的。
+
+`credentials.json`（**只放标签，没有秘密**）：
+
+```json
+{
+  "credentials": [
+    {
+      "label": "cred/local/crm",
+      "tenant": "local",
+      "audience": "crm",
+      "target_service": "crm",
+      "allowed_tools": ["crm.push"],
+      "allowed_fields": ["headers.authorization"]
+    }
+  ]
+}
+```
+
+```powershell
+target\debug\localdatamask-proxy.exe serve ... --credentials credentials.json
+# 或内联（二选一）
+$env:LDM_CREDENTIALS = '{"credentials":[...]}'
+```
+
+- **配置里绝不能出现秘密**：`secret`、`secret_env`、`password`、`token` 或其他未知键 →
+  启动 `exit 2`，错误信息指出 `credentials[0].secret` 这样的具体路径；
+- `tenant` 必须与 serve 租户一致（当前固定 `local`），不一致启动即报错——否则配好了也只会被
+  `cross-tenant` 拒绝；
+- 客户端执行模式下，鉴权槽只下发 `cred/...` 引用标签：**真实密钥由客户端自己持有并按标签映射**，
+  代理不解析秘密。执行器路径（代理托管执行）遇到仅标签凭据会返回 `no-secret-material`，不会返回空值；
+- 未配置 `--credentials` 时，鉴权槽保持失败关闭：参数保留占位符 + 记一条 `ToolRejected` 审计。
+
 ## 3. CLI 工具箱
 
 ```powershell
@@ -94,7 +130,7 @@ cargo run -q -p ldm-cli -- roundtrip --file fixtures\requests\basic_pii.json    
 | L0 强格式检测（手机/证件/卡/邮箱/凭据） | 不含 NER/L2+；中文能力验收必须等私有金标准（见 evaluation 模板） |
 | 无标头模式省算力？ | **不省**：每请求独立检测全量文本；只承诺固定 L0 配置的**输出稳定**（同值同 token） |
 | 缓存复用 | 仅 content-block 精确内容身份命中；常规升级保留旧块，**安全修复升级强制重扫/阻断** |
-| `credential_ref` | 需受控执行器配合；未改造的第三方工具不保证理解；本 release 只有 mock 执行器证明语义 |
+| `credential_ref` | 需受控执行器配合；未改造的第三方工具不保证理解；本 release 只有 mock 执行器证明语义；serve 可用 `--credentials` 装载**仅标签**凭据（无秘密，见 §2.2） |
 | 工具参数 | 完整前不执行；恢复后必须过 JSON Schema；未知 token/非白名单字段 = 拒绝 |
 | **唯一执行者** | 默认 `ToolExecutor::Client`：代理只恢复参数并下发，**零本地执行**。需要代理执行时必须显式 `with_proxy_executor()`，且请求须声明该工具 Schema |
 | **客户端执行出口** | 非流式与 SSE 同源：参数按字段策略恢复为可执行形态；鉴权槽只给 `cred/...` 引用标签，真实秘密永不出代理进程。serve 形态必须先配 `--tool-policy`（见 §2.1），否则参数保持占位符 |

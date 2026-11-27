@@ -4,6 +4,7 @@
 //! 上游传输与工具执行均为 trait 注入（mock 可在无网络进程内驱动全链路）。
 //! 依赖方向严格单向：本 crate 组合 core / detector-rules / store-memory / codec-openai。
 
+pub mod credential_file;
 pub mod credentials;
 pub mod http;
 pub mod pipeline;

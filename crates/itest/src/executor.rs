@@ -256,6 +256,101 @@ fn client_executor_mode_auth_slot_gets_ref_label_not_secret() {
 }
 
 #[test]
+fn label_only_credential_restores_auth_slot() {
+    // 1.5 / S1+S4：serve 只装载标签（无秘密材料）时，客户端执行模式仍能把
+    // AuthSlot 占位符恢复成 cred/... 标签，且代理零执行、零秘密外流。
+    //
+    // 构造分两步：先用含秘密的默认注册表脱敏拿到 REF 占位符，再换仅标签注册表
+    // 跑 chat（重复脱敏幂等，不会触发 unregistered_credential）。
+    let mut h = Harness::new();
+    let body = Harness::with_declared_tools(
+        &std::fs::read("../../fixtures/requests/credential_registered.json").unwrap(),
+    );
+    let ctx = h.open_ctx("c-label-only", &[], "label-only-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let all = tokens(&masked);
+    let ref_token = all.iter().find(|t| t.contains("REF")).unwrap().clone();
+    let phone = all.iter().find(|t| t.contains("PHONE")).unwrap().clone();
+
+    let mut labels = ldm_proxy::CredentialRegistry::new();
+    labels.register_label_only(
+        CRED_REG_LABEL,
+        "t1",
+        "crm",
+        vec!["crm.push".into()],
+        vec!["headers.authorization".into()],
+        "crm",
+    );
+    h.registry = labels;
+
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "label-only-call".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let client = h.chat(&ctx, &masked, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(got.contains(CRED_REG_LABEL), "客户端应收到引用标签: {got}");
+    assert!(!got.contains(CRED_REG), "客户端不得收到真实秘密: {got}");
+    assert!(
+        !got.contains(&ref_token),
+        "占位符必须被替换，不得原样下发: {got}"
+    );
+    assert!(
+        h.tool_executions().is_empty(),
+        "客户端为执行者时代理不得本地执行"
+    );
+
+    // 反向守卫：仅仅标签凭据也必须通过注册表校验。同一标签换成跨租户注册后，
+    // 客户端出口必须拒绝恢复（保留占位符），证明确实走了 registry 查找。
+    let mut wrong_tenant = ldm_proxy::CredentialRegistry::new();
+    wrong_tenant.register_label_only(
+        CRED_REG_LABEL,
+        "t2",
+        "crm",
+        vec!["crm.push".into()],
+        vec!["headers.authorization".into()],
+        "crm",
+    );
+    h.registry = wrong_tenant;
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "label-only-cross-tenant".into(),
+            "crm.push".into(),
+            format!(
+                r#"{{"receiver_phone":"{phone}","headers":{{"authorization":"{ref_token}"}}}}"#
+            ),
+        )],
+    )));
+    let denied = h.chat(&ctx, &masked, false).unwrap();
+    let denied = String::from_utf8_lossy(&denied).into_owned();
+    assert!(
+        !denied.contains(CRED_REG_LABEL),
+        "跨租户标签不得被恢复成可执行形态: {denied}"
+    );
+    assert!(
+        denied.contains(&ref_token),
+        "拒绝恢复时必须保留占位符: {denied}"
+    );
+    assert!(h.tool_executions().is_empty(), "代理始终不得本地执行");
+}
+
+#[test]
 fn policy_json_drives_client_arg_restore() {
     // 从策略 JSON 装载入口打通：配置里的字段策略必须真正驱动客户端参数恢复。
     const POLICY: &str = r#"{

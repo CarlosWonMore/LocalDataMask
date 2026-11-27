@@ -818,9 +818,15 @@ fn restore_walk(
                     }
                     match mode {
                         // 执行器出口：真实秘密只进入本次执行的局部 args 副本。
-                        RestoreMode::Executor => {
-                            *s = String::from_utf8_lossy(&cred.secret_view()).into_owned();
-                        }
+                        // 仅标签凭据没有秘密材料，必须失败关闭，绝不注入空值。
+                        RestoreMode::Executor => match cred.secret_view() {
+                            Some(v) => *s = String::from_utf8_lossy(&v).into_owned(),
+                            None => {
+                                return Err(MaskError::CredentialPolicyDenied {
+                                    reason: "no-secret-material",
+                                })
+                            }
+                        },
                         // 客户端出口：只下发不可鉴权的引用标签，秘密永不出代理进程。
                         RestoreMode::Client => {
                             *s = label;

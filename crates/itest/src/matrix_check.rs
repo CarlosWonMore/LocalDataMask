@@ -5,10 +5,12 @@
 use std::path::Path;
 
 fn spec_scenarios() -> Vec<(String, String)> {
+    // 对齐**主规格**而不是某个 change 的中间态：change 归档后目录会移到
+    // openspec/changes/archive/，主规格才是归档后的真相源（2026-11-27 归档时修正）。
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("openspec/changes/establish-core-privacy-contracts/specs");
+        .join("openspec/specs");
     let mut out = Vec::new();
     for cap in [
         "cache-reuse",

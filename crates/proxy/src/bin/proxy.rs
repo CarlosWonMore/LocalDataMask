@@ -9,11 +9,14 @@
 //! serve 模式不本地执行 tool_calls（无注册 runtime），但会按工具策略
 //! （--tool-policy <file> 或 LDM_TOOL_POLICY 内联 JSON）把 masked 参数恢复成
 //! 客户端可执行的形态后下发。未配置策略时不恢复，参数保持占位符。
+//! 凭据只以标签形式装载（--credentials <file> 或 LDM_CREDENTIALS 内联 JSON），
+//! 供客户端执行模式的鉴权槽校验；配置中出现任何秘密类字段即启动失败。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use ldm_core::audit::VecAuditSink;
+use ldm_proxy::credential_file::LabelSpec;
 use ldm_proxy::credentials::CredentialRegistry;
 use ldm_proxy::http::{self, HttpRequest};
 use ldm_proxy::pipeline::{Engine, PipelineConfig};
@@ -21,6 +24,9 @@ use ldm_proxy::tools::{ChatIo, ToolPolicy};
 use ldm_proxy::upstream::{ExecFail, ToolRuntime, TransportAuth};
 use ldm_store::sessions::{HeaderValueKind, TrustedHeader, TrustedHeaderConfig};
 use ldm_store::vault::{client_fingerprint, KeyRing};
+
+/// serve 的固定租户：凭据标签必须与之一致，否则鉴权槽必然 cross-tenant 拒绝。
+const SERVE_TENANT: &str = "local";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -40,7 +46,7 @@ fn main() {
 }
 
 fn usage() {
-    eprintln!("localdatamask-proxy <serve> [--listen 127.0.0.1:8788] [--upstream host:port] [--upstream-key sk-...] [--master-key-env LDM_MASTER] [--trust-header x-session-id] [--tool-policy <file>]");
+    eprintln!("localdatamask-proxy <serve> [--listen 127.0.0.1:8788] [--upstream host:port] [--upstream-key sk-...] [--master-key-env LDM_MASTER] [--trust-header x-session-id] [--tool-policy <file>] [--credentials <file>]");
 }
 
 fn flag<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
@@ -105,6 +111,54 @@ fn load_tool_policies(args: &[String]) -> std::collections::HashMap<String, Tool
     }
 }
 
+/// 装载凭据标签：`--credentials <file>` 与 `LDM_CREDENTIALS`（内联 JSON）二选一。
+/// 读取或解析失败一律 exit 2；未配置时静默返回（AuthSlot 保持既有失败关闭）。
+fn load_credential_labels(args: &[String]) -> Vec<LabelSpec> {
+    let from_file = opt_flag(args, "--credentials");
+    let from_env = std::env::var("LDM_CREDENTIALS").ok();
+    let from_env = from_env.as_deref().filter(|s| !s.trim().is_empty());
+
+    let (text, source) = match (from_file, from_env) {
+        (Some(_), Some(_)) => {
+            eprintln!("错误: --credentials 与 LDM_CREDENTIALS 同时设置，请只保留一个。");
+            std::process::exit(2);
+        }
+        (Some(""), None) => {
+            eprintln!("错误: --credentials 缺少文件路径。");
+            std::process::exit(2);
+        }
+        (Some(path), None) => match std::fs::read_to_string(path) {
+            Ok(t) => (t, "file"),
+            Err(e) => {
+                eprintln!("错误: 读取凭据标签文件 {path} 失败: {e}");
+                std::process::exit(2);
+            }
+        },
+        (None, Some(inline)) => (inline.to_string(), "env"),
+        (None, None) => return Vec::new(),
+    };
+
+    match ldm_proxy::credential_file::parse_credentials(&text) {
+        Ok(labels) => {
+            for spec in &labels {
+                if spec.tenant != SERVE_TENANT {
+                    eprintln!(
+                        "错误: 凭据标签 {} 的租户 \"{}\" 与 serve 租户 \"{SERVE_TENANT}\" 不一致",
+                        spec.label, spec.tenant
+                    );
+                    std::process::exit(2);
+                }
+            }
+            eprintln!("已装载凭据标签：{} 个（来源：{source}）", labels.len());
+            labels
+        }
+        Err(e) => {
+            eprintln!("错误: 凭据标签解析失败: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+
 struct NoTools;
 impl ToolRuntime for NoTools {
     fn tool_exists(&self, _name: &str) -> bool {
@@ -142,7 +196,7 @@ fn run_serve(args: &[String]) {
         format!("localdatamask-fallback-master-{}", std::process::id())
     });
 
-    let mut cfg = PipelineConfig::routine("local");
+    let mut cfg = PipelineConfig::routine(SERVE_TENANT);
     if !trust.is_empty() {
         cfg.trusted_headers = TrustedHeaderConfig {
             headers: vec![TrustedHeader {
@@ -153,7 +207,17 @@ fn run_serve(args: &[String]) {
         };
     }
     let engine = Engine::new(cfg, KeyRing::new(master.into_bytes()));
-    let registry = CredentialRegistry::new();
+    let mut registry = CredentialRegistry::new();
+    for spec in load_credential_labels(args) {
+        registry.register_label_only(
+            spec.label,
+            spec.tenant,
+            spec.audience,
+            spec.allowed_tools,
+            spec.allowed_fields,
+            spec.target_service,
+        );
+    }
     let policies = load_tool_policies(args);
     let auth_hdr = upstream_key.map(|k| ("authorization".to_string(), format!("Bearer {k}")));
 
