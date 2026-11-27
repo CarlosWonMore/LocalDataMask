@@ -12,19 +12,21 @@ fn spec_scenarios() -> Vec<(String, String)> {
         .join("..")
         .join("openspec/specs");
     let mut out = Vec::new();
-    for cap in [
-        "cache-reuse",
-        "credential-execution",
-        "evaluation-data",
-        "masking-core",
-        "session-isolation",
-        "tool-calling",
-    ] {
-        let p = root.join(cap).join("spec.md");
+    // 枚举目录而不是写死能力清单：新增 capability 时不必再改这里
+    // （2026-11-27 protocol-codec 归档后，写死清单导致 94 vs 82 的假红）。
+    let mut caps: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|e| panic!("读 {root:?}: {e}"))
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| root.join(n).join("spec.md").is_file())
+        .collect();
+    caps.sort();
+    for cap in caps {
+        let p = root.join(&cap).join("spec.md");
         let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("读 {p:?}: {e}"));
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("#### Scenario:") {
-                out.push((cap.to_string(), rest.trim().to_string()));
+                out.push((cap.clone(), rest.trim().to_string()));
             }
         }
     }

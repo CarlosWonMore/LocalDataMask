@@ -63,6 +63,18 @@
 | masking-core | 映射缺失与失败关闭 | 回填中途发生错误 | `ldm-store engine::plain_text_between_tokens_and_miss_atomicity` | 通过 |
 | masking-core | 未修改内容与审计脱敏 | 无实体命中 | `ldm-codec json_span::no_patch_preserves_buffer_exactly; ldm-itest e2e_gap::no_entity_hit_returns_byte_identical_request` | 通过 |
 | masking-core | 未修改内容与审计脱敏 | 发生脱敏或回填错误 | `ldm-store engine::errors_and_debug_outputs_never_leak_secrets; ldm-itest leak_scan::audit_events_and_errors_never_contain_secrets + panics_do_not_leak_secrets` | 通过 |
+| protocol-codec | 协议按路径分派 | OpenAI 请求走 OpenAI 路径 | `ldm-itest 全量 OpenAI 回归(185 项); ldm-codec protocol::tests::p1_dispatch_matches_openai_request_blocks` | 通过 |
+| protocol-codec | 协议按路径分派 | Anthropic 请求走 Anthropic 路径 | `ldm-itest anthropic::a1_system_text_masked; ldm-codec protocol::tests::p2_anthropic_rejects_openai_shape` | 通过 |
+| protocol-codec | 协议按路径分派 | 未知路径被拒绝 | `ldm-proxy route::protocol_for_path(未知路径 None -> 404); 真实进程 POST /v1/unknown = 404 unknown_endpoint` | 通过 |
+| protocol-codec | Anthropic 请求脱敏 | 系统提示中的手机号被脱敏 | `ldm-itest anthropic::a1_system_text_masked` | 通过 |
+| protocol-codec | Anthropic 请求脱敏 | 工具参数对象中的敏感值被脱敏 | `ldm-itest anthropic::a2_tool_use_input_string_and_number_leaves_masked` | 通过 |
+| protocol-codec | Anthropic 请求脱敏 | 工具定义包含凭据被阻断 | `ldm-itest anthropic::a4_tool_schema_credential_blocks` | 通过 |
+| protocol-codec | Anthropic 响应回填 | 工具调用参数回填为可执行值 | `ldm-itest anthropic::a5_response_text_and_input_restored; anthropic::a5_response_fixture_restores_input_leaves` | 通过 |
+| protocol-codec | Anthropic 响应回填 | 鉴权槽只下发引用标签 | `ldm-itest anthropic::a6_auth_slot_mismatch_keeps_placeholder` | 通过 |
+| protocol-codec | Anthropic 响应回填 | 必填字段缺失按协议拒绝 | `ldm-itest anthropic::a7_missing_max_tokens_rejected` | 通过 |
+| protocol-codec | Anthropic 流式回填 | 文本跨帧回填 | `ldm-itest anthropic::s1_anthropic_text_delta_restores_split_placeholder` | 通过 |
+| protocol-codec | Anthropic 流式回填 | 并行工具调用不串参数 | `ldm-itest anthropic::s2_two_tool_calls_accumulate_independently_in_index_order` | 通过 |
+| protocol-codec | Anthropic 流式回填 | 参数完整后下发可执行帧 | `ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames` | 通过 |
 | session-isolation | 三类作用域相互独立 | 无标头请求连续执行两轮 | `ldm-itest e2e::no_header_requests_share_no_state(两轮独立+token 稳定)` | 通过 |
 | session-isolation | 三类作用域相互独立 | 当前请求需要回填 | `ldm-itest e2e::e2e_downstream_rehydrates_plain_pii(当轮回填)` | 通过 |
 | session-isolation | 可信会话标头复合键 | 相同标头值来自不同租户 | `ldm-store sessions::same_header_value_different_tenants_isolated; ldm-itest e2e::trusted_header_key_isolates_tenants` | 通过 |
@@ -93,9 +105,9 @@
 
 ## 汇总
 
-- 通过: 73
+- 通过: 85
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 82
+- 总计: 94

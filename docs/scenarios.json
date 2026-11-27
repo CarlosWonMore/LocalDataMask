@@ -275,6 +275,66 @@
   "scenario": "发生脱敏或回填错误"
  },
  {
+  "capability": "protocol-codec",
+  "requirement": "协议按路径分派",
+  "scenario": "OpenAI 请求走 OpenAI 路径"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "协议按路径分派",
+  "scenario": "Anthropic 请求走 Anthropic 路径"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "协议按路径分派",
+  "scenario": "未知路径被拒绝"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 请求脱敏",
+  "scenario": "系统提示中的手机号被脱敏"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 请求脱敏",
+  "scenario": "工具参数对象中的敏感值被脱敏"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 请求脱敏",
+  "scenario": "工具定义包含凭据被阻断"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 响应回填",
+  "scenario": "工具调用参数回填为可执行值"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 响应回填",
+  "scenario": "鉴权槽只下发引用标签"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 响应回填",
+  "scenario": "必填字段缺失按协议拒绝"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 流式回填",
+  "scenario": "文本跨帧回填"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 流式回填",
+  "scenario": "并行工具调用不串参数"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 流式回填",
+  "scenario": "参数完整后下发可执行帧"
+ },
+ {
   "capability": "session-isolation",
   "requirement": "三类作用域相互独立",
   "scenario": "无标头请求连续执行两轮"

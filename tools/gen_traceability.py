@@ -94,6 +94,20 @@ M = {
  ("credential-execution", "目标服务与凭据目标不一致时失败关闭"): ("ldm-itest executor::auth_slot_target_service_mismatch_is_denied", "通过"),
  ("credential-execution", "受众与目标服务不一致时失败关闭"): ("ldm-itest executor::auth_slot_audience_mismatch_is_denied", "通过"),
  ("credential-execution", "两条恢复路径判定一致"): ("ldm-itest executor::auth_slot_audience_mismatch_is_denied(同源执行器断言); ldm-proxy credentials::allowed_path_succeeds_and_otherwise_denied", "通过"),
+
+ # ---- protocol-codec ----
+ ("protocol-codec", "OpenAI 请求走 OpenAI 路径"): ("ldm-itest 全量 OpenAI 回归(185 项); ldm-codec protocol::tests::p1_dispatch_matches_openai_request_blocks", "通过"),
+ ("protocol-codec", "Anthropic 请求走 Anthropic 路径"): ("ldm-itest anthropic::a1_system_text_masked; ldm-codec protocol::tests::p2_anthropic_rejects_openai_shape", "通过"),
+ ("protocol-codec", "未知路径被拒绝"): ("ldm-proxy route::protocol_for_path(未知路径 None -> 404); 真实进程 POST /v1/unknown = 404 unknown_endpoint", "通过"),
+ ("protocol-codec", "系统提示中的手机号被脱敏"): ("ldm-itest anthropic::a1_system_text_masked", "通过"),
+ ("protocol-codec", "工具参数对象中的敏感值被脱敏"): ("ldm-itest anthropic::a2_tool_use_input_string_and_number_leaves_masked", "通过"),
+ ("protocol-codec", "工具定义包含凭据被阻断"): ("ldm-itest anthropic::a4_tool_schema_credential_blocks", "通过"),
+ ("protocol-codec", "工具调用参数回填为可执行值"): ("ldm-itest anthropic::a5_response_text_and_input_restored; anthropic::a5_response_fixture_restores_input_leaves", "通过"),
+ ("protocol-codec", "鉴权槽只下发引用标签"): ("ldm-itest anthropic::a6_auth_slot_mismatch_keeps_placeholder", "通过"),
+ ("protocol-codec", "必填字段缺失按协议拒绝"): ("ldm-itest anthropic::a7_missing_max_tokens_rejected", "通过"),
+ ("protocol-codec", "文本跨帧回填"): ("ldm-itest anthropic::s1_anthropic_text_delta_restores_split_placeholder", "通过"),
+ ("protocol-codec", "并行工具调用不串参数"): ("ldm-itest anthropic::s2_two_tool_calls_accumulate_independently_in_index_order", "通过"),
+ ("protocol-codec", "参数完整后下发可执行帧"): ("ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames", "通过"),
 }
 
 scenarios = json.load(io.open(r'D:\Project\LocalDataMask\docs\scenarios.json', encoding='utf-8'))
