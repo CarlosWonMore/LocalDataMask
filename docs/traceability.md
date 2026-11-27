@@ -35,6 +35,10 @@
 | credential-execution | 服务形态的凭据标签装载 | 配置包含秘密字段被拒绝 | `ldm-proxy credential_file::rejects_secret_field; credential_file::rejects_duplicate_label` | 通过 |
 | credential-execution | 服务形态的凭据标签装载 | 仅标签凭据被要求提供秘密 | `ldm-proxy credentials::label_only_cannot_yield_secret` | 通过 |
 | credential-execution | 服务形态的凭据标签装载 | 标签权限不匹配时失败关闭 | `ldm-itest executor::label_only_credential_restores_auth_slot(跨租户反向守卫)` | 通过 |
+| credential-execution | 鉴权槽受众校验 | 未声明目标服务的鉴权槽被拒绝 | `ldm-itest executor::auth_slot_without_target_service_is_denied; ldm-proxy policy::tests::rejects_auth_field_without_target_service` | 通过 |
+| credential-execution | 鉴权槽受众校验 | 目标服务与凭据目标不一致时失败关闭 | `ldm-itest executor::auth_slot_target_service_mismatch_is_denied` | 通过 |
+| credential-execution | 鉴权槽受众校验 | 受众与目标服务不一致时失败关闭 | `ldm-itest executor::auth_slot_audience_mismatch_is_denied` | 通过 |
+| credential-execution | 鉴权槽受众校验 | 两条恢复路径判定一致 | `ldm-itest executor::auth_slot_audience_mismatch_is_denied(同源执行器断言); ldm-proxy credentials::allowed_path_succeeds_and_otherwise_denied` | 通过 |
 | evaluation-data | 公开仓库仅允许审定的合成数据 | 新增公开合成样本 | `ldm-fixtures::provenance_ledger_matches_detector; manifest_files_all_parseable (generator/seed/review 字段)` | 通过 |
 | evaluation-data | 公开仓库仅允许审定的合成数据 | 真实文档经过可逆脱敏 | `ldm-fixtures::provenance 约定谓词（检出即须登记；可逆脱敏语料无法命中合成约定即红）; docs 模板第 2 节` | 通过 |
 | evaluation-data | 真实语料与金标准私有存放 | 标注人员处理真实语料 | `docs/evaluation-gold-standard-template.md 私有存储/访问审计字段; ldm-itest data_governance::gold_standard_template_contains_required_governance_fields` | 通过(治理声明) |
@@ -89,9 +93,9 @@
 
 ## 汇总
 
-- 通过: 69
+- 通过: 73
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 78
+- 总计: 82

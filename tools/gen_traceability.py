@@ -90,6 +90,10 @@ M = {
  ("credential-execution", "配置包含秘密字段被拒绝"): ("ldm-proxy credential_file::rejects_secret_field; credential_file::rejects_duplicate_label", "通过"),
  ("credential-execution", "仅标签凭据被要求提供秘密"): ("ldm-proxy credentials::label_only_cannot_yield_secret", "通过"),
  ("credential-execution", "标签权限不匹配时失败关闭"): ("ldm-itest executor::label_only_credential_restores_auth_slot(跨租户反向守卫)", "通过"),
+ ("credential-execution", "未声明目标服务的鉴权槽被拒绝"): ("ldm-itest executor::auth_slot_without_target_service_is_denied; ldm-proxy policy::tests::rejects_auth_field_without_target_service", "通过"),
+ ("credential-execution", "目标服务与凭据目标不一致时失败关闭"): ("ldm-itest executor::auth_slot_target_service_mismatch_is_denied", "通过"),
+ ("credential-execution", "受众与目标服务不一致时失败关闭"): ("ldm-itest executor::auth_slot_audience_mismatch_is_denied", "通过"),
+ ("credential-execution", "两条恢复路径判定一致"): ("ldm-itest executor::auth_slot_audience_mismatch_is_denied(同源执行器断言); ldm-proxy credentials::allowed_path_succeeds_and_otherwise_denied", "通过"),
 }
 
 scenarios = json.load(io.open(r'D:\Project\LocalDataMask\docs\scenarios.json', encoding='utf-8'))

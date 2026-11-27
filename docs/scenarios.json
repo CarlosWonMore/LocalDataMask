@@ -135,6 +135,26 @@
   "scenario": "标签权限不匹配时失败关闭"
  },
  {
+  "capability": "credential-execution",
+  "requirement": "鉴权槽受众校验",
+  "scenario": "未声明目标服务的鉴权槽被拒绝"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "鉴权槽受众校验",
+  "scenario": "目标服务与凭据目标不一致时失败关闭"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "鉴权槽受众校验",
+  "scenario": "受众与目标服务不一致时失败关闭"
+ },
+ {
+  "capability": "credential-execution",
+  "requirement": "鉴权槽受众校验",
+  "scenario": "两条恢复路径判定一致"
+ },
+ {
   "capability": "evaluation-data",
   "requirement": "公开仓库仅允许审定的合成数据",
   "scenario": "新增公开合成样本"
