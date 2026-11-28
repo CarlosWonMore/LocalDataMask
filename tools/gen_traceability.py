@@ -111,6 +111,26 @@ M = {
  ("tool-calling", "工具执行后的历史被再次上送"): ("ldm-itest e2e::assistant_tool_args_masking_is_idempotent; 真实 CodeBuddy 端到端 tool_loop_test.py plain=[]", "通过"),
  ("tool-calling", "带 content 的助手消息行为不变"): ("ldm-itest 全量回归 187 passed（既有请求脱敏用例输入均带 content）", "通过"),
 
+ # ---- evaluation-data ----
+ ("evaluation-data", "运行公开冒烟集"): ("cargo run -p ldm-eval -- --dataset tools/eval EXIT=0；docs/eval-smoke-report.md", "通过"),
+ ("evaluation-data", "边界相差一个字节"): ("ldm-eval tests/smoke.rs::e4_boundary_offset_and_type_mismatch", "通过"),
+ ("evaluation-data", "归一化跨度映射失败"): ("ldm-eval tests/smoke.rs::e10_mapping_failure_is_execution_error；lib.rs 返回 EvalError::Mapping", "通过"),
+ ("evaluation-data", "金标包含姓名"): ("ldm-eval tests/smoke.rs::e3_dual_view_unsupported_not_in_supported_denominator", "通过"),
+ ("evaluation-data", "院内编号被当成手机号"): ("ldm-eval tests/smoke.rs::e3；正式报告 g161–g164 fp-unsupported-overlap(MRN)", "通过"),
+ ("evaluation-data", "临床术语进入评测集"): ("smoke.jsonl DIAG 10 条仅计全类型覆盖率；报告未支持桶单列，不推断脱敏策略", "通过"),
+ ("evaluation-data", "公开集尚未复核"): ("ldm-eval tests/smoke.rs::e7_public_review_gate_and_banner", "通过"),
+ ("evaluation-data", "加载私有金标准"): ("ldm-eval tests/smoke.rs::e8_private_gold_admission", "通过"),
+ ("evaluation-data", "私有金标准缺少复核"): ("ldm-eval tests/smoke.rs::e8_private_gold_admission", "通过"),
+ ("evaluation-data", "私有声明试图绕过仓库准入"): ("ldm-eval tests/smoke.rs::e8_private_gold_admission（仓库内路径/缺 --allow-private/缺审计均拒绝）", "通过"),
+ ("evaluation-data", "合成报告用途标注"): ("ldm-eval tests/smoke.rs::e7；docs/eval-smoke-report.md 首行含禁止性标注", "通过"),
+ ("evaluation-data", "合成值违反约定"): ("ldm-eval tests/smoke.rs::e1_public_synthetic_admission_rejects_non_conventional_values", "通过"),
+ ("evaluation-data", "合成手机号包含表面变体"): ("ldm-eval tests/smoke.rs::e9_surface_variants_and_alternative_credential_forms；synthetic::tests", "通过"),
+ ("evaluation-data", "合成凭据采用其他审定形态"): ("ldm-eval tests/smoke.rs::e9（AKIA / ghp_）", "通过"),
+ ("evaluation-data", "缺少版本证据"): ("ldm-eval tests/smoke.rs::e12_structure_validation_and_gold_count", "通过"),
+ ("evaluation-data", "用例 ID 或版本携带敏感信息"): ("ldm-eval tests/smoke.rs::e5_reports_carry_no_sample_text_or_values", "通过"),
+ ("evaluation-data", "生成两种格式报告"): ("ldm-eval tests/smoke.rs::e5（Markdown 与 JSON 双格式去原文）", "通过"),
+ ("evaluation-data", "合计达标但单一类型回归"): ("ldm-eval tests/smoke.rs::e11_gate_scope_single_type_below_threshold_exits_1", "通过"),
+
  ("protocol-codec", "参数完整后下发可执行帧"): ("ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames", "通过"),
 }
 

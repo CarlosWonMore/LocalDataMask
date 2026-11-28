@@ -210,6 +210,96 @@
   "scenario": "修改规则以修复漏检"
  },
  {
+  "capability": "evaluation-data",
+  "requirement": "评测运行器按实体计分",
+  "scenario": "运行公开冒烟集"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测运行器按实体计分",
+  "scenario": "边界相差一个字节"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测运行器按实体计分",
+  "scenario": "归一化跨度映射失败"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "未支持类型分离且保留全类型覆盖视角",
+  "scenario": "金标包含姓名"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "未支持类型分离且保留全类型覆盖视角",
+  "scenario": "院内编号被当成手机号"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "未支持类型分离且保留全类型覆盖视角",
+  "scenario": "临床术语进入评测集"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开合成与私有金标准分源加载",
+  "scenario": "公开集尚未复核"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开合成与私有金标准分源加载",
+  "scenario": "加载私有金标准"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开合成与私有金标准分源加载",
+  "scenario": "私有金标准缺少复核"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开合成与私有金标准分源加载",
+  "scenario": "私有声明试图绕过仓库准入"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开合成与私有金标准分源加载",
+  "scenario": "合成报告用途标注"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开冒烟集的全类型合成校验",
+  "scenario": "合成值违反约定"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开冒烟集的全类型合成校验",
+  "scenario": "合成手机号包含表面变体"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "公开冒烟集的全类型合成校验",
+  "scenario": "合成凭据采用其他审定形态"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测版本与调测隔离可复现",
+  "scenario": "缺少版本证据"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测报告不含样本文本或敏感值",
+  "scenario": "用例 ID 或版本携带敏感信息"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "评测报告不含样本文本或敏感值",
+  "scenario": "生成两种格式报告"
+ },
+ {
+  "capability": "evaluation-data",
+  "requirement": "底线按受支持类型和合计执行",
+  "scenario": "合计达标但单一类型回归"
+ },
+ {
   "capability": "masking-core",
   "requirement": "固定配置下的确定性脱敏",
   "scenario": "相同输入重复脱敏"

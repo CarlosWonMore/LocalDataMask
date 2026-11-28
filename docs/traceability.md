@@ -50,6 +50,24 @@
 | evaluation-data | 合成 CI 与业务验收分离 | 合成集取得满分 | `模板分离声明(合成满分≠业务); ldm-fixtures 仅 CI 定位` | 通过(治理声明) |
 | evaluation-data | 合成 CI 与业务验收分离 | 评估 L3 中文能力 | `模板第 3 节 L3 评估口径; 首发 Non-Goal(无 NER/L3) —— 规格落地为治理约束而非本 release 测试` | N/A-首发范围 |
 | evaluation-data | 数据版本与调测隔离 | 修改规则以修复漏检 | `模板调参隔离字段; ldm-itest e2e::security_fix_upgrade(版本链) + ldm-fixtures versions 记录` | 通过(治理声明) |
+| evaluation-data | 评测运行器按实体计分 | 运行公开冒烟集 | `cargo run -p ldm-eval -- --dataset tools/eval EXIT=0；docs/eval-smoke-report.md` | 通过 |
+| evaluation-data | 评测运行器按实体计分 | 边界相差一个字节 | `ldm-eval tests/smoke.rs::e4_boundary_offset_and_type_mismatch` | 通过 |
+| evaluation-data | 评测运行器按实体计分 | 归一化跨度映射失败 | `ldm-eval tests/smoke.rs::e10_mapping_failure_is_execution_error；lib.rs 返回 EvalError::Mapping` | 通过 |
+| evaluation-data | 未支持类型分离且保留全类型覆盖视角 | 金标包含姓名 | `ldm-eval tests/smoke.rs::e3_dual_view_unsupported_not_in_supported_denominator` | 通过 |
+| evaluation-data | 未支持类型分离且保留全类型覆盖视角 | 院内编号被当成手机号 | `ldm-eval tests/smoke.rs::e3；正式报告 g161–g164 fp-unsupported-overlap(MRN)` | 通过 |
+| evaluation-data | 未支持类型分离且保留全类型覆盖视角 | 临床术语进入评测集 | `smoke.jsonl DIAG 10 条仅计全类型覆盖率；报告未支持桶单列，不推断脱敏策略` | 通过 |
+| evaluation-data | 公开合成与私有金标准分源加载 | 公开集尚未复核 | `ldm-eval tests/smoke.rs::e7_public_review_gate_and_banner` | 通过 |
+| evaluation-data | 公开合成与私有金标准分源加载 | 加载私有金标准 | `ldm-eval tests/smoke.rs::e8_private_gold_admission` | 通过 |
+| evaluation-data | 公开合成与私有金标准分源加载 | 私有金标准缺少复核 | `ldm-eval tests/smoke.rs::e8_private_gold_admission` | 通过 |
+| evaluation-data | 公开合成与私有金标准分源加载 | 私有声明试图绕过仓库准入 | `ldm-eval tests/smoke.rs::e8_private_gold_admission（仓库内路径/缺 --allow-private/缺审计均拒绝）` | 通过 |
+| evaluation-data | 公开合成与私有金标准分源加载 | 合成报告用途标注 | `ldm-eval tests/smoke.rs::e7；docs/eval-smoke-report.md 首行含禁止性标注` | 通过 |
+| evaluation-data | 公开冒烟集的全类型合成校验 | 合成值违反约定 | `ldm-eval tests/smoke.rs::e1_public_synthetic_admission_rejects_non_conventional_values` | 通过 |
+| evaluation-data | 公开冒烟集的全类型合成校验 | 合成手机号包含表面变体 | `ldm-eval tests/smoke.rs::e9_surface_variants_and_alternative_credential_forms；synthetic::tests` | 通过 |
+| evaluation-data | 公开冒烟集的全类型合成校验 | 合成凭据采用其他审定形态 | `ldm-eval tests/smoke.rs::e9（AKIA / ghp_）` | 通过 |
+| evaluation-data | 评测版本与调测隔离可复现 | 缺少版本证据 | `ldm-eval tests/smoke.rs::e12_structure_validation_and_gold_count` | 通过 |
+| evaluation-data | 评测报告不含样本文本或敏感值 | 用例 ID 或版本携带敏感信息 | `ldm-eval tests/smoke.rs::e5_reports_carry_no_sample_text_or_values` | 通过 |
+| evaluation-data | 评测报告不含样本文本或敏感值 | 生成两种格式报告 | `ldm-eval tests/smoke.rs::e5（Markdown 与 JSON 双格式去原文）` | 通过 |
+| evaluation-data | 底线按受支持类型和合计执行 | 合计达标但单一类型回归 | `ldm-eval tests/smoke.rs::e11_gate_scope_single_type_below_threshold_exits_1` | 通过 |
 | masking-core | 固定配置下的确定性脱敏 | 相同输入重复脱敏 | `ldm-store vault::deterministic_same_value_same_token; ldm-itest e2e::no_header_requests_share_no_state(逐字节)` | 通过 |
 | masking-core | 固定配置下的确定性脱敏 | 配置版本不同 | `ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks; ldm-itest mutation::mutation_ignoring_security_flag` | 通过 |
 | masking-core | 脱敏幂等与占位符保护 | 已脱敏文本再次进入内核 | `ldm-store engine::mask_is_idempotent_over_output; ldm-core placeholder::scan_multiple_adjacent(保护区)` | 通过 |
@@ -108,9 +126,9 @@
 
 ## 汇总
 
-- 通过: 88
+- 通过: 106
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 97
+- 总计: 115
