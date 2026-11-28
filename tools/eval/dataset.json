@@ -1,0 +1,44 @@
+{
+  "annotation_guide_version": "1",
+  "case_count": 231,
+  "control_distribution": {
+    "BANKCARD": 8,
+    "IDCARD": 8,
+    "LONG_NUMBER": 5,
+    "ORDER_ID": 5,
+    "TIMESTAMP": 5
+  },
+  "controls_total": 31,
+  "created_with": {
+    "detector_revision": 1,
+    "normalization_version": 1,
+    "rules_checksum": "4734364531920050241"
+  },
+  "data_kind": "public_synthetic",
+  "eval_schema_version": "1",
+  "generated_at": "2026-11-27",
+  "generator": "tools/eval/gen_smoke.py",
+  "generator_version": "1",
+  "gold_distribution": {
+    "BANKCARD": 30,
+    "CRED": 20,
+    "DIAG": 10,
+    "EMAIL": 30,
+    "IDCARD": 30,
+    "IP": 5,
+    "MRN": 10,
+    "NAME": 10,
+    "PASSWORD": 5,
+    "PHONE": 40,
+    "USERNAME": 5,
+    "VISIT_NO": 5
+  },
+  "gold_total": 200,
+  "offset_unit": "byte",
+  "review_record": "tools/eval/review.json",
+  "review_status": "reviewed",
+  "seed": 20261127,
+  "tuning_isolation": "规则先于本集存在，未用于调参；本集只做回归冒烟",
+  "unit": "entity",
+  "version": "ds-v0.1.0"
+}

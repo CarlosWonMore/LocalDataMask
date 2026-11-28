@@ -167,6 +167,42 @@ Get-Content fixtures\requests\basic_pii.json | cargo run -q -p ldm-cli -- mask  
 cargo run -q -p ldm-cli -- roundtrip --file fixtures\requests\basic_pii.json          # 往返
 ```
 
+### 3.1 评测运行器（ldm-eval）
+
+```powershell
+cargo run -p ldm-eval -- --dataset <数据集目录> --report <报告.md> --json <报告.json> `
+    [--min-precision 0.90] [--min-recall 0.90] [--allow-private --audit-log <仓库外路径>]
+```
+
+只测「归一化 → 规则 → 实体跨度」，不测替换、回填或工具执行。公开合成冒烟集在
+`tools/eval/`（`cargo run -p ldm-eval -- --dataset tools/eval`，但见下方状态说明）。
+
+退出码：`0` 达标；`1` 任一有金标的受支持类型或受支持 micro 合计低于底线；`2` 数据、
+IO、检测执行、跨度映射或私有准入错误。
+
+**两套指标口径**（同时报告，互不替代）：
+
+1. 受支持类型质量：`PHONE / IDCARD / BANKCARD / EMAIL / CRED` 逐类型 P/R/F1 +
+   受支持 micro 合计；未支持金标不进入该分母。
+2. 全类型检测覆盖率：`全部类型 TP / 全部金标实体数`，未支持类型（`NAME / MRN / DIAG /
+   IP / USERNAME / PASSWORD / VISIT_NO`）仍进入分母。未支持跨度上的受支持预测计入该类型
+   FP，分类 `fp-unsupported-overlap`。
+
+**数据来源**：`public_synthetic` 只允许在 `tools/eval/` 这类公开位置、全部值符合合成约定、
+且有通过的人工复核记录时加载；`private_gold` 要求数据、复核记录与 `--audit-log` 都在
+规范化后的仓库目录之外，并显式传 `--allow-private`。私有集不套用公开合成约定，但结构、
+偏移与报告去原文检查照旧。
+
+**合成集边界**：结果不得单独作为真实中文能力、医疗业务能力、L3 去留或生产上线承诺的依据；
+诊断覆盖不等于诊断脱敏策略。
+
+**数据集状态**：`tools/eval/dataset.json` 的 `review_status` 为 `reviewed`，复核记录见
+`tools/eval/review.json`。该记录是**机械复核**（主会话执行：跨度边界、合成约定、分布、可复现性），
+**不是医疗业务域的人工复核**；报告首行始终打印「合成集不得作为业务能力结论」。
+
+`docs/eval-smoke-report.md` 由 `cargo run -p ldm-eval -- --dataset tools/eval` 直接生成。
+重新运行 `gen_smoke.py` 会把复核状态打回 `pending`，必须重新复核后才能载入。
+
 ## 4. 首发能力边界（必须知悉）
 
 | 承诺 | 限制 |

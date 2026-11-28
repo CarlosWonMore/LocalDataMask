@@ -1,0 +1,231 @@
+{"controls": [], "domain": "generic", "gold": [{"end": 45, "start": 12, "type": "PHONE"}], "id": "g001", "lang": "zh", "text": "联系电话１３８００１１５７０６已登记。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 45, "start": 12, "type": "PHONE"}], "id": "g002", "lang": "zh", "text": "联系电话１３８００８９６３３７已登记。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 45, "start": 12, "type": "PHONE"}], "id": "g003", "lang": "zh", "text": "联系电话１３８０００３０８４４已登记。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 27, "start": 12, "type": "PHONE"}], "id": "g004", "lang": "zh", "text": "客户手机+86 13800356843请回拨。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 27, "start": 12, "type": "PHONE"}], "id": "g005", "lang": "zh", "text": "客户手机+86 13800477262请回拨。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 27, "start": 12, "type": "PHONE"}], "id": "g006", "lang": "zh", "text": "客户手机+86 13800929749请回拨。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 15, "type": "PHONE"}], "id": "g007", "lang": "zh", "text": "紧急联系人138-0060-5552。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 15, "type": "PHONE"}], "id": "g008", "lang": "zh", "text": "紧急联系人138-0004-8719。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 15, "type": "PHONE"}], "id": "g009", "lang": "zh", "text": "紧急联系人138-0057-0658。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g010", "lang": "zh", "text": "来电号码13800873945已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g011", "lang": "zh", "text": "来电号码13800410276已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g012", "lang": "zh", "text": "来电号码13800090163已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g013", "lang": "zh", "text": "来电号码13800648310已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g014", "lang": "zh", "text": "来电号码13800515869已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g015", "lang": "zh", "text": "来电号码13800105752已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g016", "lang": "zh", "text": "来电号码13800963159已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g017", "lang": "zh", "text": "来电号码13800259082已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g018", "lang": "zh", "text": "来电号码13800324961已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g019", "lang": "zh", "text": "来电号码13800165132已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g020", "lang": "zh", "text": "来电号码13800320763已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g021", "lang": "zh", "text": "来电号码13800325278已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g022", "lang": "zh", "text": "来电号码13800491045已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g023", "lang": "zh", "text": "来电号码13800220992已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g024", "lang": "zh", "text": "来电号码13800199647已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g025", "lang": "zh", "text": "来电号码13800607026已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g026", "lang": "zh", "text": "来电号码13800593897已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g027", "lang": "zh", "text": "来电号码13800326644已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g028", "lang": "zh", "text": "来电号码13800364547已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g029", "lang": "zh", "text": "来电号码13800261894已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g030", "lang": "zh", "text": "来电号码13800732845已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g031", "lang": "zh", "text": "来电号码13800056424已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g032", "lang": "zh", "text": "来电号码13800378855已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g033", "lang": "zh", "text": "来电号码13800916698已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g034", "lang": "zh", "text": "来电号码13800116785已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g035", "lang": "zh", "text": "来电号码13800027164已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g036", "lang": "zh", "text": "来电号码13800999051已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g037", "lang": "zh", "text": "来电号码13800854318已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g038", "lang": "zh", "text": "来电号码13800459317已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g039", "lang": "zh", "text": "来电号码13800478096已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 23, "start": 12, "type": "PHONE"}], "id": "g040", "lang": "zh", "text": "来电号码13800989743已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g041", "lang": "zh", "text": "证件号码990101196206018184已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g042", "lang": "zh", "text": "证件号码99010119560601118X已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g043", "lang": "zh", "text": "证件号码990101195606259492已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g044", "lang": "zh", "text": "证件号码990101196006251993已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g045", "lang": "zh", "text": "证件号码990101196010213260已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g046", "lang": "zh", "text": "证件号码990101195210057405已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g047", "lang": "zh", "text": "证件号码990101197802251817已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g048", "lang": "zh", "text": "证件号码990101196002218387已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g049", "lang": "zh", "text": "证件号码99010119500225536X已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g050", "lang": "zh", "text": "证件号码990101197210139186已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g051", "lang": "zh", "text": "证件号码990101197206133099已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g052", "lang": "zh", "text": "证件号码990101195206012829已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g053", "lang": "zh", "text": "证件号码990101196410250781已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g054", "lang": "zh", "text": "证件号码990101196810016863已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g055", "lang": "zh", "text": "证件号码990101199206092601已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g056", "lang": "zh", "text": "证件号码990101195002252134已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g057", "lang": "zh", "text": "证件号码990101199610259485已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g058", "lang": "zh", "text": "证件号码990101197410174170已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g059", "lang": "zh", "text": "证件号码99010119880209035X已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g060", "lang": "zh", "text": "证件号码990101197202255785已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g061", "lang": "zh", "text": "证件号码990101199802097396已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g062", "lang": "zh", "text": "证件号码990101199602055466已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g063", "lang": "zh", "text": "证件号码990101195806173693已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g064", "lang": "zh", "text": "证件号码990101197602056232已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g065", "lang": "zh", "text": "证件号码990101198602138558已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g066", "lang": "zh", "text": "证件号码990101199806177318已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g067", "lang": "zh", "text": "证件号码990101197202095814已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g068", "lang": "zh", "text": "证件号码990101198002091776已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g069", "lang": "zh", "text": "证件号码990101196402139274已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 12, "type": "IDCARD"}], "id": "g070", "lang": "zh", "text": "证件号码990101196810051386已核验。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 10, "type": "BANKCARD"}], "id": "g071", "lang": "zh", "text": "银行卡 9999 0201 8288 3464 已完成绑定。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 10, "type": "BANKCARD"}], "id": "g072", "lang": "zh", "text": "银行卡 9999 0336 3837 0416 已完成绑定。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 10, "type": "BANKCARD"}], "id": "g073", "lang": "zh", "text": "银行卡 9999 0191 4569 5007 已完成绑定。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 10, "type": "BANKCARD"}], "id": "g074", "lang": "zh", "text": "银行卡 9999 0125 7128 9072 已完成绑定。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 10, "type": "BANKCARD"}], "id": "g075", "lang": "zh", "text": "银行卡 9999 0255 6315 3106 已完成绑定。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g076", "lang": "zh", "text": "退款卡号9999018853309975已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g077", "lang": "zh", "text": "退款卡号9999036073211045已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g078", "lang": "zh", "text": "退款卡号9999012255821273已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g079", "lang": "zh", "text": "退款卡号9999024224967061已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g080", "lang": "zh", "text": "退款卡号9999030674130498已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g081", "lang": "zh", "text": "退款卡号9999026122501801已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g082", "lang": "zh", "text": "退款卡号9999005737750599已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g083", "lang": "zh", "text": "退款卡号9999006563092700已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g084", "lang": "zh", "text": "退款卡号9999020899441895已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g085", "lang": "zh", "text": "退款卡号9999007691294002已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g086", "lang": "zh", "text": "退款卡号9999008667821356已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g087", "lang": "zh", "text": "退款卡号9999032481908900已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g088", "lang": "zh", "text": "退款卡号9999021443156492已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g089", "lang": "zh", "text": "退款卡号9999041676918848已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g090", "lang": "zh", "text": "退款卡号9999014655874191已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g091", "lang": "zh", "text": "退款卡号9999008481255666已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g092", "lang": "zh", "text": "退款卡号9999015362262455已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g093", "lang": "zh", "text": "退款卡号9999019152779207已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g094", "lang": "zh", "text": "退款卡号9999036188903031已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g095", "lang": "zh", "text": "退款卡号9999041081596346已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g096", "lang": "zh", "text": "退款卡号9999020326094812已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g097", "lang": "zh", "text": "退款卡号9999041825801168已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g098", "lang": "zh", "text": "退款卡号9999013386592999已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g099", "lang": "zh", "text": "退款卡号9999038504073986已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 28, "start": 12, "type": "BANKCARD"}], "id": "g100", "lang": "zh", "text": "退款卡号9999041600809097已受理。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g101", "lang": "zh", "text": "联系邮箱syn.customer001@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g102", "lang": "zh", "text": "联系邮箱syn.customer002@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g103", "lang": "zh", "text": "联系邮箱syn.customer003@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g104", "lang": "zh", "text": "联系邮箱syn.customer004@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g105", "lang": "zh", "text": "联系邮箱syn.customer005@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g106", "lang": "zh", "text": "联系邮箱syn.customer006@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g107", "lang": "zh", "text": "联系邮箱syn.customer007@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g108", "lang": "zh", "text": "联系邮箱syn.customer008@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g109", "lang": "zh", "text": "联系邮箱syn.customer009@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g110", "lang": "zh", "text": "联系邮箱syn.customer010@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g111", "lang": "zh", "text": "联系邮箱syn.customer011@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g112", "lang": "zh", "text": "联系邮箱syn.customer012@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g113", "lang": "zh", "text": "联系邮箱syn.customer013@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g114", "lang": "zh", "text": "联系邮箱syn.customer014@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g115", "lang": "zh", "text": "联系邮箱syn.customer015@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g116", "lang": "zh", "text": "联系邮箱syn.customer016@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g117", "lang": "zh", "text": "联系邮箱syn.customer017@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g118", "lang": "zh", "text": "联系邮箱syn.customer018@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g119", "lang": "zh", "text": "联系邮箱syn.customer019@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g120", "lang": "zh", "text": "联系邮箱syn.customer020@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g121", "lang": "zh", "text": "联系邮箱syn.customer021@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g122", "lang": "zh", "text": "联系邮箱syn.customer022@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g123", "lang": "zh", "text": "联系邮箱syn.customer023@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g124", "lang": "zh", "text": "联系邮箱syn.customer024@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g125", "lang": "zh", "text": "联系邮箱syn.customer025@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g126", "lang": "zh", "text": "联系邮箱syn.customer026@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g127", "lang": "zh", "text": "联系邮箱syn.customer027@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g128", "lang": "zh", "text": "联系邮箱syn.customer028@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g129", "lang": "zh", "text": "联系邮箱syn.customer029@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 39, "start": 12, "type": "EMAIL"}], "id": "g130", "lang": "zh", "text": "联系邮箱syn.customer030@example.com已订阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g131", "lang": "zh", "text": "检测到密钥sk-syn-0000000000000001需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g132", "lang": "zh", "text": "检测到密钥sk-syn-0000000000007920需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g133", "lang": "zh", "text": "检测到密钥sk-syn-0000000000015839需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g134", "lang": "zh", "text": "检测到密钥sk-syn-0000000000023758需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g135", "lang": "zh", "text": "检测到密钥sk-syn-0000000000031677需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g136", "lang": "zh", "text": "检测到密钥sk-syn-0000000000039596需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g137", "lang": "zh", "text": "检测到密钥sk-syn-0000000000047515需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g138", "lang": "zh", "text": "检测到密钥sk-syn-0000000000055434需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g139", "lang": "zh", "text": "检测到密钥sk-syn-0000000000063353需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g140", "lang": "zh", "text": "检测到密钥sk-syn-0000000000071272需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g141", "lang": "zh", "text": "检测到密钥sk-syn-0000000000079191需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 38, "start": 15, "type": "CRED"}], "id": "g142", "lang": "zh", "text": "检测到密钥sk-syn-0000000000087110需立即轮换。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 10, "type": "CRED"}], "id": "g143", "lang": "zh", "text": "云凭据 AKIASYNTH00000000001 已失效。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 10, "type": "CRED"}], "id": "g144", "lang": "zh", "text": "云凭据 AKIASYNTH00000000002 已失效。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 10, "type": "CRED"}], "id": "g145", "lang": "zh", "text": "云凭据 AKIASYNTH00000000003 已失效。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 30, "start": 10, "type": "CRED"}], "id": "g146", "lang": "zh", "text": "云凭据 AKIASYNTH00000000004 已失效。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 36, "start": 12, "type": "CRED"}], "id": "g147", "lang": "zh", "text": "仓库令牌ghp_SYNTH000000000000001已吊销。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 36, "start": 12, "type": "CRED"}], "id": "g148", "lang": "zh", "text": "仓库令牌ghp_SYNTH000000000000002已吊销。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 36, "start": 12, "type": "CRED"}], "id": "g149", "lang": "zh", "text": "仓库令牌ghp_SYNTH000000000000003已吊销。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 36, "start": 12, "type": "CRED"}], "id": "g150", "lang": "zh", "text": "仓库令牌ghp_SYNTH000000000000004已吊销。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g151", "lang": "zh", "text": "患者张三已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g152", "lang": "zh", "text": "患者李四已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g153", "lang": "zh", "text": "患者王五已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g154", "lang": "zh", "text": "患者老李已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g155", "lang": "zh", "text": "患者张三已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g156", "lang": "zh", "text": "患者李四已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g157", "lang": "zh", "text": "患者王五已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g158", "lang": "zh", "text": "患者老李已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g159", "lang": "zh", "text": "患者张三已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 12, "start": 6, "type": "NAME"}], "id": "g160", "lang": "zh", "text": "患者李四已完成随访。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 20, "start": 9, "type": "MRN"}], "id": "g161", "lang": "zh", "text": "病历号13800900000已归档。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 20, "start": 9, "type": "MRN"}], "id": "g162", "lang": "zh", "text": "病历号13800900007已归档。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 20, "start": 9, "type": "MRN"}], "id": "g163", "lang": "zh", "text": "病历号13800900014已归档。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 20, "start": 9, "type": "MRN"}], "id": "g164", "lang": "zh", "text": "病历号13800900021已归档。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g165", "lang": "zh", "text": "住院病历号SYN-MRN-100001已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g166", "lang": "zh", "text": "住院病历号SYN-MRN-100002已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g167", "lang": "zh", "text": "住院病历号SYN-MRN-100003已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g168", "lang": "zh", "text": "住院病历号SYN-MRN-100004已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g169", "lang": "zh", "text": "住院病历号SYN-MRN-100005已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 29, "start": 15, "type": "MRN"}], "id": "g170", "lang": "zh", "text": "住院病历号SYN-MRN-100006已调阅。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 22, "start": 9, "type": "DIAG"}], "id": "g171", "lang": "zh", "text": "诊断：2型糖尿病。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 27, "start": 9, "type": "DIAG"}], "id": "g172", "lang": "zh", "text": "诊断：原发性高血压。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 33, "start": 9, "type": "DIAG"}], "id": "g173", "lang": "zh", "text": "诊断：急性上呼吸道感染。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 21, "start": 9, "type": "DIAG"}], "id": "g174", "lang": "zh", "text": "诊断：慢性胃炎。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 21, "start": 9, "type": "DIAG"}], "id": "g175", "lang": "zh", "text": "诊断：高脂血症。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 9, "type": "DIAG"}], "id": "g176", "lang": "zh", "text": "诊断：冠心病。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 24, "start": 9, "type": "DIAG"}], "id": "g177", "lang": "zh", "text": "诊断：支气管哮喘。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 33, "start": 9, "type": "DIAG"}], "id": "g178", "lang": "zh", "text": "诊断：甲状腺功能亢进症。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 24, "start": 9, "type": "DIAG"}], "id": "g179", "lang": "zh", "text": "诊断：骨质疏松症。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 24, "start": 9, "type": "DIAG"}], "id": "g180", "lang": "zh", "text": "诊断：缺铁性贫血。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 22, "start": 12, "type": "IP"}], "id": "g181", "lang": "zh", "text": "来源地址192.0.2.11已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 22, "start": 12, "type": "IP"}], "id": "g182", "lang": "zh", "text": "来源地址192.0.2.12已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 12, "type": "IP"}], "id": "g183", "lang": "zh", "text": "来源地址198.51.100.21已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 12, "type": "IP"}], "id": "g184", "lang": "zh", "text": "来源地址198.51.100.22已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 24, "start": 12, "type": "IP"}], "id": "g185", "lang": "zh", "text": "来源地址203.0.113.31已记录。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g186", "lang": "zh", "text": "账号syn-user-001已创建。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g187", "lang": "zh", "text": "账号syn-user-002已创建。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g188", "lang": "zh", "text": "账号syn-user-003已创建。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g189", "lang": "zh", "text": "账号syn-user-004已创建。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g190", "lang": "zh", "text": "账号syn-user-005已创建。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g191", "lang": "zh", "text": "口令syn-pw-001需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g192", "lang": "zh", "text": "口令syn-pw-002需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g193", "lang": "zh", "text": "口令syn-pw-003需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g194", "lang": "zh", "text": "口令syn-pw-004需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g195", "lang": "zh", "text": "口令syn-pw-005需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g196", "lang": "zh", "text": "就诊号SYN-VISIT-200001已生成。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g197", "lang": "zh", "text": "就诊号SYN-VISIT-200002已生成。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g198", "lang": "zh", "text": "就诊号SYN-VISIT-200003已生成。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g199", "lang": "zh", "text": "就诊号SYN-VISIT-200004已生成。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g200", "lang": "zh", "text": "就诊号SYN-VISIT-200005已生成。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g201", "lang": "zh", "text": "疑似证件号990101199404074640校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g202", "lang": "zh", "text": "疑似证件号990101199608193700校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g203", "lang": "zh", "text": "疑似证件号990101195204238420校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g204", "lang": "zh", "text": "疑似证件号990101197208193040校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g205", "lang": "zh", "text": "疑似证件号990101199004075770校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g206", "lang": "zh", "text": "疑似证件号990101196208076170校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g207", "lang": "zh", "text": "疑似证件号990101199412078620校验不通过。"}
+{"controls": [{"end": 33, "intent": "idcard-bad-checksum", "start": 15, "type": "IDCARD"}], "domain": "generic", "gold": [], "id": "g208", "lang": "zh", "text": "疑似证件号990101196812235590校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g209", "lang": "zh", "text": "疑似卡号9999019110294160校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g210", "lang": "zh", "text": "疑似卡号9999013939389191校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g211", "lang": "zh", "text": "疑似卡号9999027805383940校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g212", "lang": "zh", "text": "疑似卡号9999027461382890校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g213", "lang": "zh", "text": "疑似卡号9999034153534361校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g214", "lang": "zh", "text": "疑似卡号9999032198922351校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g215", "lang": "zh", "text": "疑似卡号9999012319370060校验不通过。"}
+{"controls": [{"end": 28, "intent": "bankcard-bad-luhn", "start": 12, "type": "BANKCARD"}], "domain": "generic", "gold": [], "id": "g216", "lang": "zh", "text": "疑似卡号9999017730141330校验不通过。"}
+{"controls": [{"end": 23, "intent": "order-id", "start": 9, "type": "ORDER_ID"}], "domain": "generic", "gold": [], "id": "g217", "lang": "zh", "text": "订单号ORD20240301001已完成支付。"}
+{"controls": [{"end": 23, "intent": "order-id", "start": 9, "type": "ORDER_ID"}], "domain": "generic", "gold": [], "id": "g218", "lang": "zh", "text": "订单号ORD20240301002已完成支付。"}
+{"controls": [{"end": 23, "intent": "order-id", "start": 9, "type": "ORDER_ID"}], "domain": "generic", "gold": [], "id": "g219", "lang": "zh", "text": "订单号ORD20240301003已完成支付。"}
+{"controls": [{"end": 23, "intent": "order-id", "start": 9, "type": "ORDER_ID"}], "domain": "generic", "gold": [], "id": "g220", "lang": "zh", "text": "订单号ORD20240301004已完成支付。"}
+{"controls": [{"end": 23, "intent": "order-id", "start": 9, "type": "ORDER_ID"}], "domain": "generic", "gold": [], "id": "g221", "lang": "zh", "text": "订单号ORD20240301005已完成支付。"}
+{"controls": [{"end": 19, "intent": "timestamp", "start": 9, "type": "TIMESTAMP"}], "domain": "generic", "gold": [], "id": "g222", "lang": "zh", "text": "时间戳1717000000已写入日志。"}
+{"controls": [{"end": 19, "intent": "timestamp", "start": 9, "type": "TIMESTAMP"}], "domain": "generic", "gold": [], "id": "g223", "lang": "zh", "text": "时间戳1717000097已写入日志。"}
+{"controls": [{"end": 19, "intent": "timestamp", "start": 9, "type": "TIMESTAMP"}], "domain": "generic", "gold": [], "id": "g224", "lang": "zh", "text": "时间戳1717000194已写入日志。"}
+{"controls": [{"end": 19, "intent": "timestamp", "start": 9, "type": "TIMESTAMP"}], "domain": "generic", "gold": [], "id": "g225", "lang": "zh", "text": "时间戳1717000291已写入日志。"}
+{"controls": [{"end": 19, "intent": "timestamp", "start": 9, "type": "TIMESTAMP"}], "domain": "generic", "gold": [], "id": "g226", "lang": "zh", "text": "时间戳1717000388已写入日志。"}
+{"controls": [{"end": 23, "intent": "long-number", "start": 9, "type": "LONG_NUMBER"}], "domain": "generic", "gold": [], "id": "g227", "lang": "zh", "text": "流水号20240101000000已记账。"}
+{"controls": [{"end": 23, "intent": "long-number", "start": 9, "type": "LONG_NUMBER"}], "domain": "generic", "gold": [], "id": "g228", "lang": "zh", "text": "流水号20240101000013已记账。"}
+{"controls": [{"end": 23, "intent": "long-number", "start": 9, "type": "LONG_NUMBER"}], "domain": "generic", "gold": [], "id": "g229", "lang": "zh", "text": "流水号20240101000026已记账。"}
+{"controls": [{"end": 23, "intent": "long-number", "start": 9, "type": "LONG_NUMBER"}], "domain": "generic", "gold": [], "id": "g230", "lang": "zh", "text": "流水号20240101000039已记账。"}
+{"controls": [{"end": 23, "intent": "long-number", "start": 9, "type": "LONG_NUMBER"}], "domain": "generic", "gold": [], "id": "g231", "lang": "zh", "text": "流水号20240101000052已记账。"}

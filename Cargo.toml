@@ -7,6 +7,7 @@ members = [
     "crates/codec-openai",
     "crates/proxy",
     "crates/cli",
+    "crates/eval",
     "crates/itest",
     "mocks/mock-llm",
     "mocks/mock-tools",
