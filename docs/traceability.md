@@ -15,7 +15,7 @@
 | cache-reuse | 内容变化必须重新检测 | 历史块前部插入文本 | `ldm-itest e2e::prefix_inserted_block_must_redetect; ldm-itest mutation::mutation_reusing_old_spans_corrupts_prefixed_text` | 通过 |
 | cache-reuse | 内容变化必须重新检测 | 客户端删除中间历史块 | `ldm-itest e2e_gap::deleted_middle_block_keeps_untouched_later_blocks_reused` | 通过 |
 | cache-reuse | 每次发送完整请求 | 历史中间发生编辑 | `ldm-itest e2e::full_request_always_sent_not_delta; e2e_gap::deleted_middle_block...` | 通过 |
-| cache-reuse | 检测器升级的分级处理 | 常规模型版本升级 | `ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks` | 通过 |
+| cache-reuse | 检测器升级的分级处理 | 常规模型版本升级 | `ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix` | 通过 |
 | cache-reuse | 检测器升级的分级处理 | 安全修复升级 | `ldm-itest e2e::security_fix_upgrade_blocks_stale_hits; mutation::mutation_ignoring_security_flag_serves_stale_cache` | 通过 |
 | cache-reuse | 检测器升级的分级处理 | 管理员显式重扫 | `ldm-itest e2e_gap::admin_rescan_invalidates_cache_with_events; ldm-store reuse::explicit_invalidate_reports_affected_block_count` | 通过 |
 | cache-reuse | 无跨请求状态时不得伪称复用 | 无标头连续请求 | `ldm-store reuse::request_visibility_is_ephemeral_per_uuid; ldm-itest e2e::no_header_requests_share_no_state` | 通过 |
@@ -69,7 +69,7 @@
 | evaluation-data | 评测报告不含样本文本或敏感值 | 生成两种格式报告 | `ldm-eval tests/smoke.rs::e5（Markdown 与 JSON 双格式去原文）` | 通过 |
 | evaluation-data | 底线按受支持类型和合计执行 | 合计达标但单一类型回归 | `ldm-eval tests/smoke.rs::e11_gate_scope_single_type_below_threshold_exits_1` | 通过 |
 | masking-core | 固定配置下的确定性脱敏 | 相同输入重复脱敏 | `ldm-store vault::deterministic_same_value_same_token; ldm-itest e2e::no_header_requests_share_no_state(逐字节)` | 通过 |
-| masking-core | 固定配置下的确定性脱敏 | 配置版本不同 | `ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks; ldm-itest mutation::mutation_ignoring_security_flag` | 通过 |
+| masking-core | 固定配置下的确定性脱敏 | 配置版本不同 | `ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix; ldm-itest mutation::mutation_ignoring_security_flag` | 通过 |
 | masking-core | 脱敏幂等与占位符保护 | 已脱敏文本再次进入内核 | `ldm-store engine::mask_is_idempotent_over_output; ldm-core placeholder::scan_multiple_adjacent(保护区)` | 通过 |
 | masking-core | 脱敏幂等与占位符保护 | 占位符与普通敏感值相邻 | `ldm-itest e2e_gap::adjacent_placeholder_zone_kept_while_new_secret_masked` | 通过 |
 | masking-core | 值派生占位符与映射唯一性 | 同值同类型重复出现 | `ldm-store vault::deterministic + vault_bind_idempotent(单映射)` | 通过 |
@@ -81,6 +81,20 @@
 | masking-core | 映射缺失与失败关闭 | 回填中途发生错误 | `ldm-store engine::plain_text_between_tokens_and_miss_atomicity` | 通过 |
 | masking-core | 未修改内容与审计脱敏 | 无实体命中 | `ldm-codec json_span::no_patch_preserves_buffer_exactly; ldm-itest e2e_gap::no_entity_hit_returns_byte_identical_request` | 通过 |
 | masking-core | 未修改内容与审计脱敏 | 发生脱敏或回填错误 | `ldm-store engine::errors_and_debug_outputs_never_leak_secrets; ldm-itest leak_scan::audit_events_and_errors_never_contain_secrets + panics_do_not_leak_secrets` | 通过 |
+| masking-core | 键名上下文识别与整值遮蔽 | 结构化键值 | `ldm-detector keyed::k1_structured_string; ldm-itest e2e::e1_openai_history_tool_args_secret_masked` | 通过 |
+| masking-core | 键名上下文识别与整值遮蔽 | 结构化数字值 | `ldm-detector keyed::k2_structured_number; ldm-itest e2e::e2_anthropic_serialized_args_secret_masked` | 通过 |
+| masking-core | 键名上下文识别与整值遮蔽 | 中文黏连形态 | `ldm-detector keyed::k5_zh_adjacent` | 通过 |
+| masking-core | 键名上下文识别与整值遮蔽 | 空值与无信息字面量 | `ldm-detector keyed::k10_empty_and_literals` | 通过 |
+| masking-core | 键名上下文识别与整值遮蔽 | 标签出现在标识符中间 | `ldm-detector keyed::k6_negative_cases` | 通过 |
+| masking-core | 键名秘密不驻留原值 | 文本回填请求秘密 | `ldm-proxy tools::s2_sealed_placeholder_is_denied_for_any_deny_secrets_setting` | 通过 |
+| masking-core | 键名秘密不驻留原值 | 工具参数携带秘密占位符 | `ldm-itest e2e::e3_client_restore_rejects_secret` | 通过 |
+| masking-core | 键名秘密不驻留原值 | 快照与审计不含秘密 | `ldm-store sealed::s3_snapshot_entries_carry_empty_raw_for_sealed; ldm-itest e2e::e1_openai_history_tool_args_secret_masked(审计断言)` | 通过 |
+| masking-core | 键名容器优先于值形态规则 | 病历号形似手机号 | `ldm-detector keyed::k7_mrn_beats_phone` | 通过 |
+| masking-core | 键名容器优先于值形态规则 | 容器内的值整体是凭据形态 | `ldm-detector keyed::k13_credential_form_wins_typing_inside_container` | 通过 |
+| masking-core | 键名容器优先于值形态规则 | 已脱敏文本再次进入 | `ldm-detector keyed::k9_placeholder_protected` | 通过 |
+| masking-core | 键名规则的类型与恢复语义分离 | 院内编号在工具参数中需要真实值 | `ldm-itest e2e::mrn_restored_with_pii_policy` | 通过 |
+| masking-core | 键名规则的类型与恢复语义分离 | 院内编号字段未声明策略 | `ldm-itest e2e::mrn_undeclared_field_rejected` | 通过 |
+| masking-core | 键名规则变更必须强制重扫 | 从无键名规则的版本升级 | `ldm-itest e2e::e5_v1_record_rebuilt_under_routine; ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix` | 通过 |
 | protocol-codec | 协议按路径分派 | OpenAI 请求走 OpenAI 路径 | `ldm-itest 全量 OpenAI 回归(185 项); ldm-codec protocol::tests::p1_dispatch_matches_openai_request_blocks` | 通过 |
 | protocol-codec | 协议按路径分派 | Anthropic 请求走 Anthropic 路径 | `ldm-itest anthropic::a1_system_text_masked; ldm-codec protocol::tests::p2_anthropic_rejects_openai_shape` | 通过 |
 | protocol-codec | 协议按路径分派 | 未知路径被拒绝 | `ldm-proxy route::protocol_for_path(未知路径 None -> 404); 真实进程 POST /v1/unknown = 404 unknown_endpoint` | 通过 |
@@ -123,12 +137,15 @@
 | tool-calling | 历史工具调用参数纳入请求脱敏 | 助手消息只带工具调用 | `ldm-itest e2e::assistant_tool_args_without_content_field_is_masked` | 通过 |
 | tool-calling | 历史工具调用参数纳入请求脱敏 | 工具执行后的历史被再次上送 | `ldm-itest e2e::assistant_tool_args_masking_is_idempotent; 真实 CodeBuddy 端到端 tool_loop_test.py plain=[]` | 通过 |
 | tool-calling | 历史工具调用参数纳入请求脱敏 | 带 content 的助手消息行为不变 | `ldm-itest 全量回归 187 passed（既有请求脱敏用例输入均带 content）` | 通过 |
+| tool-calling | 工具定义中的键名秘密属于配置错误 | 工具默认值含明文密码 | `ldm-itest e2e::e4_tool_definition_secret_blocked` | 通过 |
+| tool-calling | 工具定义中的键名秘密属于配置错误 | 工具 Schema 只声明字段名 | `ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks; e2e::e4_tool_definition_secret_blocked(schema-only 不阻断)` | 通过 |
+| tool-calling | 工具定义中的键名秘密属于配置错误 | 工具定义含高置信度凭据 | `ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks` | 通过 |
 
 ## 汇总
 
-- 通过: 106
+- 通过: 123
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 115
+- 总计: 132

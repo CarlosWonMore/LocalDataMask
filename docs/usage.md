@@ -182,10 +182,10 @@ IO、检测执行、跨度映射或私有准入错误。
 
 **两套指标口径**（同时报告，互不替代）：
 
-1. 受支持类型质量：`PHONE / IDCARD / BANKCARD / EMAIL / CRED` 逐类型 P/R/F1 +
-   受支持 micro 合计；未支持金标不进入该分母。
-2. 全类型检测覆盖率：`全部类型 TP / 全部金标实体数`，未支持类型（`NAME / MRN / DIAG /
-   IP / USERNAME / PASSWORD / VISIT_NO`）仍进入分母。未支持跨度上的受支持预测计入该类型
+1. 受支持类型质量：`PHONE / IDCARD / BANKCARD / EMAIL / CRED / SECRET / MRN / VISIT_NO`
+   逐类型 P/R/F1 + 受支持 micro 合计；未支持金标不进入该分母。
+2. 全类型检测覆盖率：`全部类型 TP / 全部金标实体数`，未支持类型（`NAME / DIAG /
+   IP / USERNAME`）仍进入分母。未支持跨度上的受支持预测计入该类型
    FP，分类 `fp-unsupported-overlap`。
 
 **数据来源**：`public_synthetic` 只允许在 `tools/eval/` 这类公开位置、全部值符合合成约定、
@@ -208,8 +208,13 @@ IO、检测执行、跨度映射或私有准入错误。
 | 承诺 | 限制 |
 | --- | --- |
 | L0 强格式检测（手机/证件/卡/邮箱/凭据） | 不含 NER/L2+；中文能力验收必须等私有金标准（见 evaluation 模板） |
+| **键名上下文规则（v2 检测器）** | 清单随 `DETECTOR_VERSION = 2` 固定、**不可运行时配置或关闭**：中文标签 `密码/口令/密钥/秘钥/私钥/令牌`、`病历号/病案号/门诊号/住院号`、`就诊号/就诊编号/挂号号`；英文键名 `password/passwd/pwd/passphrase/secret/clientsecret/apikey/accesskey/secretkey/privatekey/token/accesstoken/refreshtoken/authtoken/bearer/authorization/credential/credentials`、`mrn/medicalrecordnumber/patientid`、`visitno/visitid/visitnumber/encounterid`。识别 `"key": "value"`、`"key": number`、`label=value`、`label: value` 与中文黏连（`口令xxx`）四种形态，整值遮蔽、标签与分隔符原样保留 |
+| **`SECRET` 不可恢复** | 键名规则产出的 `SECRET` 实体在 vault **只存不可逆摘要、不存原值**：任何恢复入口（文本回填、工具字段、客户端参数、快照导出）请求解析都返回 `credential_policy_denied: keyed-secret-sealed`，与 `vault_miss` 可区分；`--tool-policy` 与 `deny_secrets` 设置都改变不了这一点。需要把秘密交给下游时，正确做法是注册凭据并用 `cred/<tenant>/<name>` 引用（§2.2），不要让模型搬运明文 |
+| **`MRN` / `VISIT_NO` 按字段策略恢复** | 病历号/就诊号归普通敏感值类：目标工具必须在 `--tool-policy` 里为该字段声明 `pii` 才会恢复原值执行；未声明的字段携带 `[[MASK:MRN:...]]` / `[[MASK:VISIT_NO:...]]` 时整次调用被拒（失败关闭） |
+| **工具定义含明文秘密 = 配置错误** | 工具定义（长期随请求发送）中出现键名命中的明文秘密（如 `"password": "hunter2"`、`password=hunter2`）或高置信度凭据时，请求以 `config_safety_error` 拒绝、不转发、审计记阻断；Schema 只声明字段名（`properties.password.type`）不受影响 |
+| **值形态让渡（裁定，已入规格）** | 键名容器决定遮蔽跨度；当值本身整体匹配高置信度凭据形态（`sk-`/`ghp_`/`AKIA`/JWT/PEM）时类型判 `CRED`（可走凭据引用），否则按容器类型（`SECRET`/`MRN`/`VISIT_NO`）。`仓库令牌ghp_...` 因此是 CRED 而非 SECRET |
 | 无标头模式省算力？ | **不省**：每请求独立检测全量文本；只承诺固定 L0 配置的**输出稳定**（同值同 token） |
-| 缓存复用 | 仅 content-block 精确内容身份命中；常规升级保留旧块，**安全修复升级强制重扫/阻断** |
+| 缓存复用 | 仅 content-block 精确内容身份命中；常规升级保留旧块，**安全修复升级强制重扫/阻断**；跨越安全修复版本（如 v1→v2 键名规则）的旧记录在**常规模式下同样强制重扫**（v1 结果含漏检明文，不复用） |
 | `credential_ref` | 需受控执行器配合；未改造的第三方工具不保证理解；本 release 只有 mock 执行器证明语义；serve 可用 `--credentials` 装载**仅标签**凭据（无秘密，见 §2.2） |
 | 工具参数 | 完整前不执行；恢复后必须过 JSON Schema；未知 token/非白名单字段 = 拒绝 |
 | **唯一执行者** | 默认 `ToolExecutor::Client`：代理只恢复参数并下发，**零本地执行**。需要代理执行时必须显式 `with_proxy_executor()`，且请求须声明该工具 Schema |

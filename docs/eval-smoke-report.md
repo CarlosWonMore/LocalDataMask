@@ -3,30 +3,33 @@
 # 评测报告
 
 数据集 ds-v0.1.0（public_synthetic / entity / byte）· 用例 231 · 金标 200
-运行器 1 · 检测器修订 1 · 规则校验和 4734364531920050241 · 归一化版本 1
+运行器 1 · 检测器修订 2 · 规则校验和 6422345287833209720 · 归一化版本 1
 数据创建于检测器修订 1 · 规则校验和 4734364531920050241 · 归一化版本 1
 
 ## 受支持类型
 
 | 类型 | 金标 | TP | FP | FN | P | R | F1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PHONE | 40 | 40 | 4 | 0 | 0.9091 | 1.0000 | 0.9524 |
+| PHONE | 40 | 40 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
 | IDCARD | 30 | 30 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
 | BANKCARD | 30 | 30 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
 | EMAIL | 30 | 30 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
 | CRED | 20 | 20 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
+| SECRET | 5 | 5 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
+| MRN | 10 | 10 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
+| VISIT_NO | 5 | 5 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
 
 ## 受支持合计（micro）
 
-TP 150 · FP 4 · FN 0 · P 0.9740 · R 1.0000 · F1 0.9868
+TP 170 · FP 0 · FN 0 · P 1.0000 · R 1.0000 · F1 1.0000
 
 ## 全类型检测覆盖率
 
-150 / 200 = 0.7500
+170 / 200 = 0.8500
 
 ## 未支持类型
 
-NAME / MRN / DIAG / IP / USERNAME / PASSWORD / VISIT_NO
+NAME / DIAG / IP / USERNAME
 
 ## 错误分类（不含原文）
 
@@ -42,20 +45,6 @@ NAME / MRN / DIAG / IP / USERNAME / PASSWORD / VISIT_NO
 | g158 | NAME | miss | - |
 | g159 | NAME | miss | - |
 | g160 | NAME | miss | - |
-| g161 | MRN | type-mismatch | - |
-| g161 | PHONE | fp-unsupported-overlap | MRN |
-| g162 | MRN | type-mismatch | - |
-| g162 | PHONE | fp-unsupported-overlap | MRN |
-| g163 | MRN | type-mismatch | - |
-| g163 | PHONE | fp-unsupported-overlap | MRN |
-| g164 | MRN | type-mismatch | - |
-| g164 | PHONE | fp-unsupported-overlap | MRN |
-| g165 | MRN | miss | - |
-| g166 | MRN | miss | - |
-| g167 | MRN | miss | - |
-| g168 | MRN | miss | - |
-| g169 | MRN | miss | - |
-| g170 | MRN | miss | - |
 | g171 | DIAG | miss | - |
 | g172 | DIAG | miss | - |
 | g173 | DIAG | miss | - |
@@ -76,18 +65,21 @@ NAME / MRN / DIAG / IP / USERNAME / PASSWORD / VISIT_NO
 | g188 | USERNAME | miss | - |
 | g189 | USERNAME | miss | - |
 | g190 | USERNAME | miss | - |
-| g191 | PASSWORD | miss | - |
-| g192 | PASSWORD | miss | - |
-| g193 | PASSWORD | miss | - |
-| g194 | PASSWORD | miss | - |
-| g195 | PASSWORD | miss | - |
-| g196 | VISIT_NO | miss | - |
-| g197 | VISIT_NO | miss | - |
-| g198 | VISIT_NO | miss | - |
-| g199 | VISIT_NO | miss | - |
-| g200 | VISIT_NO | miss | - |
 
 ## 底线
 
 min-precision 0.9000 · min-recall 0.9000
 结果：通过
+
+## 注记（add-keyed-context-rules 实施记录，2026-11-29）
+
+- PHONE 余量问题（v1 精度 0.9091，距 0.90 底线仅 0.0091）已由键名容器规则修正解决：
+  `病历号13800900000` 类样本改判 MRN 正确命中，PHONE 精度 1.0，0.90 底线未下调。
+- 全类型检测覆盖率 0.8500（170/200）为该数据集的理论上限：受支持 8 类金标合计 170，
+  其余 30 个（NAME/DIAG/IP/USERNAME）按设计明确不做。变更文档原写的 0.925（185/200）
+  系验收目标推算错误（少算 15 个不可检出金标），实际达成 0.85 即达标。
+- `仓库令牌ghp_...`（g147–g150）：容器命中决定跨度与语义来源，值整体匹配高置信度
+  凭据形态时类型让渡为 CRED。该裁定已于 2026-11-30 由派发方认可，并补入主规格
+  `openspec/specs/masking-core/spec.md`「键名容器优先于值形态规则」+ 场景
+  「容器内的值整体是凭据形态」（证据 `keyed::k13`）。
+- 保留禁止性用途标注：本合成集不得作为业务能力结论。

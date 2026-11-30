@@ -365,6 +365,76 @@
   "scenario": "发生脱敏或回填错误"
  },
  {
+  "capability": "masking-core",
+  "requirement": "键名上下文识别与整值遮蔽",
+  "scenario": "结构化键值"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名上下文识别与整值遮蔽",
+  "scenario": "结构化数字值"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名上下文识别与整值遮蔽",
+  "scenario": "中文黏连形态"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名上下文识别与整值遮蔽",
+  "scenario": "空值与无信息字面量"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名上下文识别与整值遮蔽",
+  "scenario": "标签出现在标识符中间"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名秘密不驻留原值",
+  "scenario": "文本回填请求秘密"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名秘密不驻留原值",
+  "scenario": "工具参数携带秘密占位符"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名秘密不驻留原值",
+  "scenario": "快照与审计不含秘密"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名容器优先于值形态规则",
+  "scenario": "病历号形似手机号"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名容器优先于值形态规则",
+  "scenario": "容器内的值整体是凭据形态"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名容器优先于值形态规则",
+  "scenario": "已脱敏文本再次进入"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名规则的类型与恢复语义分离",
+  "scenario": "院内编号在工具参数中需要真实值"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名规则的类型与恢复语义分离",
+  "scenario": "院内编号字段未声明策略"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "键名规则变更必须强制重扫",
+  "scenario": "从无键名规则的版本升级"
+ },
+ {
   "capability": "protocol-codec",
   "requirement": "协议按路径分派",
   "scenario": "OpenAI 请求走 OpenAI 路径"
@@ -573,5 +643,20 @@
   "capability": "tool-calling",
   "requirement": "历史工具调用参数纳入请求脱敏",
   "scenario": "带 content 的助手消息行为不变"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具定义中的键名秘密属于配置错误",
+  "scenario": "工具默认值含明文密码"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具定义中的键名秘密属于配置错误",
+  "scenario": "工具 Schema 只声明字段名"
+ },
+ {
+  "capability": "tool-calling",
+  "requirement": "工具定义中的键名秘密属于配置错误",
+  "scenario": "工具定义含高置信度凭据"
  }
 ]

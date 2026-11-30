@@ -177,6 +177,51 @@ upstream: 两轮零明文
 **已知限制**：代理执行分支（`extract_schemas`、工具结果回填）仍只认 OpenAI 形状；
 serve 默认客户端执行，不触发该路径。OpenAI Responses / Gemini / Bedrock 未支持。
 
+### 4.5 键名上下文规则与 sealed 登记（2026-11-29，add-keyed-context-rules）
+
+**为什么用键名容器**。密码、令牌、病历号的值形态任意，越随机越不可识别，
+唯一稳定信号是上下文标签。v2 检测器把规则分两层且顺序固定：先按标签找「标签→值」
+的完整容器跨度（结构化 `"key": "value"|number` + 文本 `label=value|label: value|中文黏连`），
+整值遮蔽、标签与分隔符原样保留；形态规则只在容器之外运行。容器优先是安全判据：
+`病历号13800900000` 若先跑手机号规则会得到错误的类型与错误的跨度，此前的 4 个
+PHONE 假阳性（评测 g161–g164）正源于此。标签归一化（去 `` `_` `-` `.` `` 空格、转小写）
+使 `api_key`/`apiKey`/`API-KEY`/`api key` 同命中；英文标签必须带分隔符、中文标签允许
+黏连，值字符集 `[A-Za-z0-9_-]`（有分隔符时追加 `.@`）且 ≥4 长，`true/false/null` 显式排除。
+清单随 `DETECTOR_VERSION = 2` 固定，不可运行时关闭——「关掉规则即绕过安全承诺」不是可配置项。
+
+**sealed 设计**。「不恢复」不能只靠调用方记得传 `deny_secrets`。`Secret` 实体在 vault
+登记为 `sealed = true`：`raw` 为空、`normalized` 是带域分隔的
+`HMAC(INFO_SEALED_ENTRY, tag‖0x1f‖value)` 32 字节摘要。同值同摘要使唯一性与碰撞检测
+语义不变，但数据结构上就不存在原值。所有恢复入口（`TextRestore`、`ClientArgsRestorer`、
+`RehydrateResolver`、快照导出）遇 sealed 返回
+`CredentialPolicyDenied { reason: "keyed-secret-sealed" }` 而不是空串——空串会把下游秘密字段
+静默清空、掩盖配置错误。`MRN`/`VISIT_NO` 归 `Pii`：病历号是业务必需标识，不可恢复会让
+大量医疗工具不可用；按字段策略（`--tool-policy` 声明 `pii`）恢复，未声明即整次调用拒绝。
+
+**版本升级影响**。`DETECTOR_VERSION 1→2` 使 `TokenScope.policy_namespace` 变为
+`l0-d2-n1-p1`，全部占位符 token 重算（既有测试的精确期望值逐项更新）。v2 已在
+`SECURITY_FIX_RELEASES` 中：复用资格判定本批补上「跨安全修复版本的记录即使
+`UpgradeMode::Routine` 也 Blocked」——v1 对密码完全无感知，其脱敏输出仍含原文，
+任何复用都是把漏检结果继续发给上游。评测集金标类型随之改名 `PASSWORD → SECRET`
+（`syn-pw-` 前缀约定不变，text 与偏移逐字节未动，`created_with` 保持 v1）。
+
+**实施中的两处裁定（2026-11-30 派发方已裁定，两者均获认可）**：
+
+1. **值形态让渡**：容器命中决定跨度与语义来源，但当值本身**整体**匹配高置信度凭据形态
+   （sk-/ghp_/AKIA/JWT/PEM）时类型让给 CRED——`仓库令牌ghp_...` 的评测金标是 CRED
+   （g147–g150），严格容器优先会使其变成 sealed SECRET 并打穿评测底线
+   （CRED 召回 0.8、SECRET 精度 0.556）。凭据形态给出的类型更具体、跨度相同，
+   与「容器修正错误类型与跨度」的设计本意一致（design §2.1）。
+   裁定后已补入主规格：`openspec/specs/masking-core/spec.md` 的「键名容器优先于值形态规则」
+   增列类型裁定顺序与「容器内的值整体是凭据形态」场景，`keyed::k13` 为其证据。
+2. **覆盖率目标修正**：受支持 8 类金标合计 170/200，覆盖率上限 0.85；变更文档写的
+   0.925（185/200）系推算错误（漏算 15 个不可检出金标）。实测 0.85、底线全部通过。
+
+**已知限制**：Anthropic 请求路径 `tool_use.input` 对象经 `collect_input_leaves` 逐叶子
+成块，叶子检测文本只含值不含键——对象成员形态的键名上下文在文本层不可见，需另立 change
+做 codec 层设计（design §8 已否决 Node 层方案）；键名规则现覆盖的是序列化文本载体
+（`function.arguments`、input 内嵌 JSON 字符串、tool 结果 JSON、用户手写 JSON）。
+
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
 | 摘除的保护 | 变异测试 | 复现的危险 |
