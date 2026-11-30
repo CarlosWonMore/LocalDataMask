@@ -157,6 +157,7 @@ impl ResolveView for SnapshotResolver {
         Ok(self.0.as_ref().map(|v| ResolvedText {
             value: v.clone(),
             unquote_if_wrapped: false,
+            sealed: false,
         }))
     }
 }
@@ -200,6 +201,7 @@ fn mutation_reusing_old_spans_corrupts_prefixed_text() {
                 normalized: PHONE_A.as_bytes().to_vec(),
                 raw: Zeroizing::new(PHONE_A.as_bytes().to_vec()),
                 json_number_literal: false,
+                sealed: false,
             },
         )
         .unwrap();
@@ -244,7 +246,11 @@ fn mutation_reusing_old_spans_corrupts_prefixed_text() {
     assert!(!clean.contains(PHONE_A), "整块重检必须遮净");
 }
 
-/// 变异 C：忽略安全修复标志（Routine 方式处理 SecurityFix） -> 已知漏检继续放行。
+/// 变异 C（add-keyed-context-rules 后改写）：v2 进入 SECURITY_FIX_RELEASES 后，
+/// 「接错升级标志」（把 SecurityFix 场景按 Routine 处理）已无法复现危险行为——
+/// Routine 自身就拒绝跨越安全修复版本的旧记录（键名规则 v1 结果含漏检明文）。
+/// 原变异「忽略标志后 Routine 吐旧掩码」在新实现下结构性不可达，故本测试
+/// 从「证明危险可达」改为「证明误配置也不可达」。
 #[test]
 fn mutation_ignoring_security_flag_serves_stale_cache() {
     let keys = KeyRing::new(MASTER);
@@ -258,7 +264,7 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         normalization: 1,
         detector: 2,
         policy: 1,
-    }; // 修复漏检的版本
+    }; // 修复漏检的版本（v2 ∈ SECURITY_FIX_RELEASES）
     let mut store = ReuseStore::new();
     store.record(
         &keys,
@@ -271,7 +277,7 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         0,
     );
 
-    // 忽略标志（错误）：Routine 下直接吐旧结果
+    // 接错标志（Routine 处理安全升级）也不再吐旧结果：版本差本身就构成阻断
     let hit = store.check(
         &keys,
         &vis,
@@ -283,8 +289,8 @@ fn mutation_ignoring_security_flag_serves_stale_cache() {
         0,
     );
     assert!(
-        matches!(hit, ReuseDecision::Hit { .. }),
-        "危险复现：安全升级后旧掩码继续被复用"
+        matches!(hit, ReuseDecision::Blocked { .. }),
+        "误配置为 Routine 也不得复用 v1 旧掩码: {hit:?}"
     );
 
     // 正确标志：Blocked 强制重扫
@@ -359,6 +365,7 @@ fn mutation_allowing_text_secret_expansion_leaks_key() {
                 normalized: CRED_REG.as_bytes().to_vec(),
                 raw: Zeroizing::new(CRED_REG.as_bytes().to_vec()),
                 json_number_literal: false,
+                sealed: false,
             },
         )
         .unwrap();

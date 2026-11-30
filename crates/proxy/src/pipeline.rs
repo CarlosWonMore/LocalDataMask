@@ -198,18 +198,23 @@ impl Engine {
         let root = parse(body)?;
         protocol::ensure_request_shape(ctx.protocol, &root)?;
 
-        // 1) 工具定义凭据闸门（tool-calling §工具定义默认不进入普通脱敏）
+        // 1) 工具定义凭据闸门（tool-calling §工具定义默认不进入普通脱敏）：
+        // 高置信度凭据与键名命中的明文秘密（password=... / "password": "..."）都是配置错误；
+        // 工具定义随每次请求长期发送，不得用可逆占位符掩盖后继续外发。
         for s in protocol::tool_definition_strings(ctx.protocol, &root) {
             let view = NormalizedView::build(s);
             let hits = ldm_detector::detect(&view, &ldm_detector::DetectOptions::default());
-            if hits.iter().any(|e| e.kind == EntityType::Credential) {
+            if hits
+                .iter()
+                .any(|e| matches!(e.kind, EntityType::Credential | EntityType::Secret))
+            {
                 audit.record(AuditEvent::new(
                     AuditAction::UpstreamBlocked,
                     ctx.correlation.clone(),
                     CURRENT_VERSIONS,
                 ));
                 return Err(MaskError::ConfigSafetyError {
-                    reason: "tool definition contains high-confidence credential",
+                    reason: "tool definition contains high-confidence credential or keyed secret",
                 });
             }
         }
@@ -218,6 +223,8 @@ impl Engine {
         let trusted = ctx.state.is_trusted();
         let mut patches: Vec<RawPatch> = Vec::new();
         let mut masked_total = 0usize;
+        // 本请求是否脱敏过键名秘密（Masked 事件带 entity_type = "SECRET"，审计不含原值）
+        let mut masked_secret = false;
         // 压缩代次：可信会话才有非零代次；请求级可见域恒为 0（不跨请求复用）。
         // 必须在解构 self 之前读取（sessions 与 reuse 同属 self）。
         let prefix_generation = match &ctx.state {
@@ -345,6 +352,9 @@ impl Engine {
                 });
             }
             masked_total += items.len();
+            if items.iter().any(|i| i.entity.kind == EntityType::Secret) {
+                masked_secret = true;
+            }
 
             let mask_res = mask(block.decoded, items, keys, &ctx.token, vault, creds);
             if let Err(e) = &mask_res {
@@ -412,7 +422,7 @@ impl Engine {
             );
             return Ok(body.to_vec());
         }
-        out_patch_log(audit, ctx, masked_total);
+        out_patch_log(audit, ctx, masked_total, masked_secret);
         apply_patches(body, patches)
     }
 
@@ -441,15 +451,23 @@ impl Engine {
     }
 }
 
-fn out_patch_log(audit: &dyn ldm_core::audit::AuditSink, ctx: &RequestCtx, n: usize) {
-    audit.record(
-        AuditEvent::new(
-            AuditAction::Masked,
-            ctx.correlation.clone(),
-            CURRENT_VERSIONS,
-        )
-        .with_count(n),
-    );
+fn out_patch_log(
+    audit: &dyn ldm_core::audit::AuditSink,
+    ctx: &RequestCtx,
+    n: usize,
+    has_secret: bool,
+) {
+    let mut ev = AuditEvent::new(
+        AuditAction::Masked,
+        ctx.correlation.clone(),
+        CURRENT_VERSIONS,
+    )
+    .with_count(n);
+    // 键名本身不是秘密，可记录类型用于定位误报；原值不出现在任何审计字段
+    if has_secret {
+        ev = ev.with_entity("SECRET");
+    }
+    audit.record(ev);
 }
 
 fn kind_str(k: BlockKind) -> &'static str {

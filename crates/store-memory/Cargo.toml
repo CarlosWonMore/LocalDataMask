@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 ldm-core.workspace = true
+# 复用资格判定需要读取检测器的安全修复版本清单（SECURITY_FIX_RELEASES）
+ldm-detector.workspace = true
 sha2.workspace = true
 hmac.workspace = true
 zeroize.workspace = true

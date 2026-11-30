@@ -12,7 +12,8 @@ pub const PLACEHOLDER_MAX_LEN: usize = PREFIX.len() + 8 + 1 + 8 + SUFFIX.len();
 pub const TOKEN_SUFFIX_LEN: usize = 8;
 
 const VALID_TYPE_TAGS: &[&str] = &[
-    "PHONE", "IDCARD", "BANKCARD", "EMAIL", "NAME", "GENERIC", "CRED", "REF", "NUM",
+    "PHONE", "IDCARD", "BANKCARD", "EMAIL", "NAME", "GENERIC", "CRED", "REF", "NUM", "SECRET",
+    "MRN", "VISIT_NO",
 ];
 
 /// 组装占位符字面文本。
@@ -47,6 +48,9 @@ pub fn parse(text: &str) -> Option<(EntityType, String)> {
         "CRED" => EntityType::Credential,
         "REF" => EntityType::CredentialRefTag,
         "NUM" => EntityType::NumberCoerce,
+        "SECRET" => EntityType::Secret,
+        "MRN" => EntityType::Mrn,
+        "VISIT_NO" => EntityType::VisitNo,
         _ => return None,
     };
     Some((kind, suffix.to_string()))
@@ -139,6 +143,33 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].2, EntityType::Phone);
         assert_eq!(found[1].2, EntityType::Email);
+    }
+
+    #[test]
+    fn keyed_tags_roundtrip() {
+        // 新增类型标签必须同时进白名单与 parse 分支，format/parse 往返一致。
+        for (kind, tag) in [
+            (EntityType::Secret, "SECRET"),
+            (EntityType::Mrn, "MRN"),
+            (EntityType::VisitNo, "VISIT_NO"),
+        ] {
+            assert_eq!(kind.tag(), tag);
+            let ph = format(kind, "ABCDEFGH");
+            let (parsed, suffix) = parse(&ph).expect("新增标签必须能被 parse 还原");
+            assert_eq!(parsed, kind);
+            assert_eq!(suffix, "ABCDEFGH");
+        }
+    }
+
+    #[test]
+    fn visit_no_fits_placeholder_max_len() {
+        // VISIT_NO 恰好 8 字符，占位符总长刚好等于上限，不得再加长。
+        assert_eq!(EntityType::VisitNo.tag().len(), 8);
+        let ph = "[[MASK:VISIT_NO:AAAAAAAA]]";
+        assert_eq!(ph.len(), PLACEHOLDER_MAX_LEN);
+        let (kind, suffix) = parse(ph).expect("8 字符标签的占位符必须可解析");
+        assert_eq!(kind, EntityType::VisitNo);
+        assert_eq!(suffix, "AAAAAAAA");
     }
 
     #[test]

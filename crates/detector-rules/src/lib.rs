@@ -1,5 +1,6 @@
 //! L0 固定规则检测器（design 2.2 / tasks 2.2）：
-//! 身份证、手机号、银行卡、邮箱、高置信度凭据。
+//! 身份证、手机号、银行卡、邮箱、高置信度凭据，以及键名上下文规则（v2 起，
+//! design §2：`"password": "x"`、`password=x`、`口令x` 按标签整值遮蔽）。
 //! 检测输入是归一化文本（全角/零宽/连接符已折叠），输出实体跨度映射回原文。
 //! 保护区（既有占位符）内部不检测；数值字面量上下文标记 NumberCoerce。
 //!
@@ -10,7 +11,7 @@ use ldm_core::normalize::NormalizedView;
 use ldm_core::placeholder::find_placeholders;
 
 /// 规则集版本；`DETECTOR_SECURITY_FIXES` 声明某版本修复的漏检（安全升级判据）。
-pub const DETECTOR_VERSION: u32 = 1;
+pub const DETECTOR_VERSION: u32 = 2;
 /// 策略版本：回填权限、阻断规则等。
 pub const POLICY_VERSION: u32 = 1;
 /// 修复了 L0 漏检的版本号集合：升级跨越这些版本时必须强制重扫。
@@ -19,7 +20,7 @@ pub const SECURITY_FIX_RELEASES: &[u32] = &[2];
 /// 规则内容校验和（顺序敏感），进入内容身份之外的诊断信息。
 pub fn rules_checksum() -> u64 {
     ldm_core::base32::fnv1a64(
-        b"idcard:gb11643|phone:prrc|bankcard:luhn13-19|email:rfk|cred:sk,gh,aws,jwt,pem",
+        b"idcard:gb11643|phone:prrc|bankcard:luhn13-19|email:rfk|cred:sk,gh,aws,jwt,pem|keyed:secret,mrn,visitno",
     )
 }
 
@@ -27,6 +28,321 @@ pub fn rules_checksum() -> u64 {
 pub struct DetectOptions {
     /// 在工具参数 JSON 上下文中，允许把"看起来像数字的实体"标记为 NumberCoerce 保留类型恢复。
     pub number_literal_context: bool,
+}
+
+// ---------------- 键名上下文规则（add-keyed-context-rules，design §2） ----------------
+
+/// 键名清单（design §2.3，v2 固定，不做运行时配置）。
+/// 中文标签与英文键名同表：中文项在文本形态按原文前缀匹配，英文项经
+/// `normalize_key_label` 归一化后精确匹配。
+const KEYED_SECRET: &[&str] = &[
+    "密码",
+    "口令",
+    "密钥",
+    "秘钥",
+    "私钥",
+    "令牌",
+    "password",
+    "passwd",
+    "pwd",
+    "passphrase",
+    "secret",
+    "clientsecret",
+    "apikey",
+    "accesskey",
+    "secretkey",
+    "privatekey",
+    "token",
+    "accesstoken",
+    "refreshtoken",
+    "authtoken",
+    "bearer",
+    "authorization",
+    "credential",
+    "credentials",
+];
+
+const KEYED_MRN: &[&str] = &[
+    "病历号",
+    "病案号",
+    "门诊号",
+    "住院号",
+    "mrn",
+    "medicalrecordnumber",
+    "patientid",
+];
+
+const KEYED_VISIT_NO: &[&str] = &[
+    "就诊号",
+    "就诊编号",
+    "挂号号",
+    "visitno",
+    "visitid",
+    "visitnumber",
+    "encounterid",
+];
+
+/// 键名归一化（design §2.2）：去 `` ` `` `_` `-` `.` 与空格、转小写；
+/// 只用于比较，输出不改写标签原文。中文标签依赖原文前缀匹配，
+/// 因此 `密 码`（含空格的中文）不会命中清单，避免跨词误判。
+pub fn normalize_key_label(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '`' | '_' | '-' | '.' | ' '))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn keyed_kind(norm: &str) -> Option<EntityType> {
+    if KEYED_SECRET.contains(&norm) {
+        Some(EntityType::Secret)
+    } else if KEYED_MRN.contains(&norm) {
+        Some(EntityType::Mrn)
+    } else if KEYED_VISIT_NO.contains(&norm) {
+        Some(EntityType::VisitNo)
+    } else {
+        None
+    }
+}
+
+/// 标签起点边界（design §2.4）：行首、空白、或非标识符字符。
+/// `_` 算标识符字符，因此 `mypassword=` 不会从 `password` 处命中。
+fn at_label_boundary(bytes: &[u8], pos: usize) -> bool {
+    if pos == 0 {
+        return true;
+    }
+    let prev = bytes[pos - 1];
+    !(prev.is_ascii_alphanumeric() || prev == b'_')
+}
+
+/// 中文标签原文前缀匹配（中文不做大小写与分隔符处理，design §2.2）。
+/// 返回（类型，标签字节长度）；同位置多命中取最长。
+fn zh_label_prefix_at(bytes: &[u8], pos: usize) -> Option<(EntityType, usize)> {
+    let mut best: Option<(EntityType, usize)> = None;
+    for (kind, list) in [
+        (EntityType::Secret, KEYED_SECRET),
+        (EntityType::Mrn, KEYED_MRN),
+        (EntityType::VisitNo, KEYED_VISIT_NO),
+    ] {
+        for label in list {
+            let lb = label.as_bytes();
+            if lb.first().is_some_and(|&b| b < 0x80) {
+                continue; // 英文标签走 run + 归一化路径
+            }
+            if bytes[pos..].starts_with(lb) && best.is_none_or(|(_, l)| lb.len() > l) {
+                best = Some((kind, lb.len()));
+            }
+        }
+    }
+    best
+}
+
+/// 英文标签 run（design §2.2/§2.4）：字母开头的 `[A-Za-z0-9_\-\. ]` 连续段，
+/// 允许 `api key` 这类含空白/分隔符写法，整体归一化后与清单精确比较。
+fn en_label_run_end(bytes: &[u8], pos: usize) -> Option<usize> {
+    if !bytes.get(pos)?.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut p = pos;
+    while p < bytes.len()
+        && (bytes[p].is_ascii_alphanumeric() || matches!(bytes[p], b'_' | b'-' | b'.' | b' '))
+    {
+        p += 1;
+    }
+    Some(p)
+}
+
+/// 文本形态值扫描（design §2.4）：`<label> <ws> [:=] <ws> <value>`。
+/// 值字符集 `[A-Za-z0-9_-]`（存在分隔符时追加 `.` `@`），长度 ≥ 4，
+/// 以空白/中文/其他符号为界；`true`/`false`/`null` 视为无信息字面量跳过。
+/// 英文标签必须带分隔符（`require_sep`），中文标签分隔符可选。
+fn scan_text_value(bytes: &[u8], after_label: usize, require_sep: bool) -> Option<(usize, usize)> {
+    let mut p = after_label;
+    while matches!(bytes.get(p), Some(b' ') | Some(b'\t')) {
+        p += 1;
+    }
+    let mut has_sep = false;
+    if matches!(bytes.get(p), Some(b':') | Some(b'=')) {
+        has_sep = true;
+        p += 1;
+        while matches!(bytes.get(p), Some(b' ') | Some(b'\t')) {
+            p += 1;
+        }
+    }
+    if require_sep && !has_sep {
+        return None;
+    }
+    let vs = p;
+    while p < bytes.len() {
+        let c = bytes[p];
+        let ok = c.is_ascii_alphanumeric()
+            || c == b'_'
+            || c == b'-'
+            || (has_sep && (c == b'.' || c == b'@'));
+        if !ok {
+            break;
+        }
+        p += 1;
+    }
+    if p - vs < 4 {
+        return None;
+    }
+    // 值字符集是 ASCII 子集；from_utf8 仅防御性
+    let v = std::str::from_utf8(&bytes[vs..p]).ok()?;
+    if matches!(v, "true" | "false" | "null") {
+        return None;
+    }
+    Some((vs, p))
+}
+
+/// 结构化形态（design §2.4）：`"key" <ws> : <ws> "value"` 或 `"key" <ws> : <ws> <number>`。
+/// `pos` 必须指向键的开引号。值允许空串之外的任意字符串内容（JSON 字符串形态
+/// 不设长度下限），空串与 `true`/`false`/`null`/对象/数组跳过。
+/// 字符串值按转义感知扫描闭合引号（`\` 与其后一字节成对跳过），
+/// 遮蔽完整内部区，绝不把跨度切在转义序列中间。
+fn try_structured_at(bytes: &[u8], pos: usize) -> Option<(EntityType, usize, usize, bool)> {
+    if bytes.get(pos) != Some(&b'"') {
+        return None;
+    }
+    let mut p = pos + 1;
+    while p < bytes.len() && bytes[p] != b'"' {
+        p += 1;
+    }
+    if p >= bytes.len() {
+        return None;
+    }
+    let key = std::str::from_utf8(&bytes[pos + 1..p]).ok()?;
+    if key.is_empty() {
+        return None;
+    }
+    let kind = keyed_kind(&normalize_key_label(key))?;
+    p += 1;
+    while matches!(bytes.get(p), Some(b' ') | Some(b'\t')) {
+        p += 1;
+    }
+    if bytes.get(p) != Some(&b':') {
+        return None;
+    }
+    p += 1;
+    while matches!(bytes.get(p), Some(b' ') | Some(b'\t')) {
+        p += 1;
+    }
+    match bytes.get(p) {
+        Some(b'"') => {
+            let mut q = p + 1;
+            while q < bytes.len() {
+                if bytes[q] == b'\\' {
+                    q += 2;
+                    continue;
+                }
+                if bytes[q] == b'"' {
+                    break;
+                }
+                q += 1;
+            }
+            if bytes.get(q) != Some(&b'"') {
+                return None;
+            }
+            let vs = p + 1;
+            if q == vs {
+                return None; // 空串：无信息，跳过
+            }
+            Some((kind, vs, q, false))
+        }
+        Some(c) if c.is_ascii_digit() || *c == b'-' => {
+            // JSON 数字字面量：整值遮蔽，from_number_literal = true
+            let mut q = p;
+            if bytes[q] == b'-' {
+                q += 1;
+            }
+            let ds = q;
+            while q < bytes.len() && bytes[q].is_ascii_digit() {
+                q += 1;
+            }
+            if q == ds {
+                return None;
+            }
+            if bytes.get(q) == Some(&b'.') {
+                q += 1;
+                let fs = q;
+                while q < bytes.len() && bytes[q].is_ascii_digit() {
+                    q += 1;
+                }
+                if q == fs {
+                    return None;
+                }
+            }
+            if matches!(bytes.get(q), Some(b'e') | Some(b'E')) {
+                let mut r = q + 1;
+                if matches!(bytes.get(r), Some(b'+') | Some(b'-')) {
+                    r += 1;
+                }
+                let es = r;
+                while r < bytes.len() && bytes[r].is_ascii_digit() {
+                    r += 1;
+                }
+                if r > es {
+                    q = r;
+                }
+            }
+            Some((kind, p, q, true))
+        }
+        _ => None,
+    }
+}
+
+/// 键名值的类型裁定（派发方裁定，add-keyed-context-rules 批 D，见 tasks 实施记录）：
+/// 容器命中决定**跨度与语义来源**，但当值本身**整体**匹配高置信度凭据形态
+/// （sk-/ghp_/AKIA/JWT/PEM）时，类型让给更具体的凭据规则（CRED）——
+/// `仓库令牌ghp_...` 的金标是 CRED，且凭据引用的恢复语义比一律 sealed 更精确。
+/// 值形态没有自身语义时（口令syn-pw-001、病历号13800900000）维持容器类型。
+fn classify_keyed_value(kind: EntityType, bytes: &[u8], vs: usize, ve: usize) -> EntityType {
+    if kind != EntityType::Credential && match_credential(bytes, vs) == Some(ve) {
+        return EntityType::Credential;
+    }
+    kind
+}
+
+/// 键名容器扫描（design §2.1/§2.4）：左到右、互不重叠，遮蔽跨度为值本身。
+/// 返回 (类型, 值起点, 值终点, 是否 JSON 数字字面量)。
+pub fn scan_keyed(text: &[u8]) -> Vec<(EntityType, usize, usize, bool)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < text.len() {
+        // 结构化形态：键必须被双引号包裹
+        if text[i] == b'"' {
+            if let Some((kind, vs, ve, num)) = try_structured_at(text, i) {
+                let kind = classify_keyed_value(kind, text, vs, ve);
+                out.push((kind, vs, ve, num));
+                i = ve;
+                continue;
+            }
+        }
+        if at_label_boundary(text, i) {
+            // 中文标签：分隔符可选（含无分隔符黏连）
+            if let Some((kind, label_len)) = zh_label_prefix_at(text, i) {
+                if let Some((vs, ve)) = scan_text_value(text, i + label_len, false) {
+                    let kind = classify_keyed_value(kind, text, vs, ve);
+                    out.push((kind, vs, ve, false));
+                    i = ve;
+                    continue;
+                }
+            }
+            // 英文标签：必须带分隔符
+            if let Some(run_end) = en_label_run_end(text, i) {
+                let label = String::from_utf8_lossy(&text[i..run_end]);
+                if let Some(kind) = keyed_kind(&normalize_key_label(&label)) {
+                    if let Some((vs, ve)) = scan_text_value(text, run_end, true) {
+                        let kind = classify_keyed_value(kind, text, vs, ve);
+                        out.push((kind, vs, ve, false));
+                        i = ve;
+                        continue;
+                    }
+                }
+            }
+        }
+        i = advance_char(text, i);
+    }
+    out
 }
 
 /// 对整段原文执行检测。返回按原文字节跨度定位的实体。
@@ -40,6 +356,14 @@ pub fn detect(view: &NormalizedView, opts: &DetectOptions) -> Vec<Entity> {
         .map(|(s, e, _, _)| (s, e))
         .collect();
 
+    // 键名容器（design §2.1）：容器优先于值形态规则。与保护区重叠的容器直接丢弃——
+    // 占位符标签词 SECRET/MRN/VISIT_NO 本身在键名清单里，不丢弃会自匹配、破坏幂等。
+    let keyed: Vec<(EntityType, usize, usize, bool)> = scan_keyed(text.as_bytes())
+        .into_iter()
+        .filter(|&(_, vs, ve, _)| !spans_overlap_protected(vs, ve, &protected))
+        .collect();
+    let keyed_zones: Vec<(usize, usize)> = keyed.iter().map(|&(_, vs, ve, _)| (vs, ve)).collect();
+
     let mut cursor = 0usize;
     let bytes = text.as_bytes();
     while cursor < bytes.len() {
@@ -47,8 +371,28 @@ pub fn detect(view: &NormalizedView, opts: &DetectOptions) -> Vec<Entity> {
             cursor = next_zone_end(cursor, &protected);
             continue;
         }
+        if let Some(&(kind, vs, ve, num)) = keyed
+            .iter()
+            .find(|&(_, vs, ve, _)| cursor >= *vs && cursor < *ve)
+        {
+            let raw = bytes[vs..ve].to_vec();
+            let normalized = normalize_entity_value(kind, &raw);
+            out.push(Entity {
+                kind,
+                decoded_start: vs,
+                decoded_end: ve,
+                raw,
+                normalized,
+                from_number_literal: num,
+                detector_revision: DETECTOR_VERSION,
+            });
+            cursor = ve;
+            continue;
+        }
         if let Some((kind, start, end)) = match_at(text, bytes, cursor) {
-            if spans_overlap_protected(start, end, &protected) {
+            if spans_overlap_protected(start, end, &protected)
+                || spans_overlap_protected(start, end, &keyed_zones)
+            {
                 cursor = start.max(cursor + 1);
                 continue;
             }
@@ -103,7 +447,8 @@ fn advance_char(bytes: &[u8], mut i: usize) -> usize {
 
 /// 从检出原文生成归一化 token 输入。
 /// 手机号统一取国内 11 位（+86 国际形式与本地形式同值同 token）；
-/// 卡号去分隔符；证件大写；邮箱小写。
+/// 卡号去分隔符；证件大写；邮箱小写；键名规则值 trim（Secret）或
+/// trim + 大写（Mrn/VisitNo，design §2.5）。穷尽匹配，禁止 `_` 兜底掩盖新变体。
 pub fn normalize_entity_value(kind: EntityType, raw: &[u8]) -> Vec<u8> {
     use EntityType::*;
     let s = String::from_utf8_lossy(raw);
@@ -123,7 +468,10 @@ pub fn normalize_entity_value(kind: EntityType, raw: &[u8]) -> Vec<u8> {
             .into_bytes(),
         IdCard => s.to_ascii_uppercase().into_bytes(),
         Email => s.trim().to_ascii_lowercase().into_bytes(),
-        _ => s.trim().to_string().into_bytes(),
+        Name | Generic | Credential | CredentialRefTag | NumberCoerce | Secret => {
+            s.trim().to_string().into_bytes()
+        }
+        Mrn | VisitNo => s.trim().to_ascii_uppercase().into_bytes(),
     }
 }
 
@@ -740,5 +1088,250 @@ mod tests {
         let b = normalize_entity_value(EntityType::Phone, b"138-0013-8000");
         assert_eq!(a, b);
         assert_eq!(std::str::from_utf8(&a).unwrap(), "13800138000");
+    }
+}
+
+/// 键名上下文规则测试（tasks 1.1，K1–K12）。
+/// 跨度均为归一化文本坐标；全角输入（K4）断言值原文而非绝对偏移。
+#[cfg(test)]
+mod keyed {
+    use super::*;
+
+    /// (类型, 原文值, 归一化值, 起点, 终点, 数字字面量标记)
+    type Hit = (EntityType, String, String, usize, usize, bool);
+
+    fn detect_full(text: &str) -> Vec<Hit> {
+        let view = NormalizedView::build(text);
+        detect(&view, &DetectOptions::default())
+            .into_iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    String::from_utf8_lossy(&e.raw).into_owned(),
+                    String::from_utf8_lossy(&e.normalized).into_owned(),
+                    e.decoded_start,
+                    e.decoded_end,
+                    e.from_number_literal,
+                )
+            })
+            .collect()
+    }
+
+    fn span_of(text: &str, needle: &str) -> (usize, usize) {
+        let s = text.find(needle).expect("needle 必须存在于输入");
+        (s, s + needle.len())
+    }
+
+    #[test]
+    fn k1_structured_string() {
+        let text = r#"{"password":"hunter2"}"#;
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        let (kind, raw, normalized, s, e, num) = &hits[0];
+        assert_eq!(*kind, EntityType::Secret);
+        assert_eq!(raw, "hunter2");
+        assert_eq!(normalized, "hunter2", "Secret 只 trim 不改大小写");
+        assert_eq!(
+            &text[*s..*e],
+            "hunter2",
+            "遮蔽跨度仅值本身，标签与引号不参与"
+        );
+        assert_eq!((*s, *e), span_of(text, "hunter2"));
+        assert!(!num);
+    }
+
+    #[test]
+    fn k2_structured_number() {
+        let text = r#"{"password":123456}"#;
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        let (kind, raw, _, _, _, num) = &hits[0];
+        assert_eq!(*kind, EntityType::Secret);
+        assert_eq!(raw, "123456");
+        assert!(*num, "结构化裸数字必须置 from_number_literal");
+        // 非密码键的数字不受影响；MRN 的结构化数字同样置位
+        let hits = detect_full(r#"{"mrn": 13800900000}"#);
+        assert_eq!(
+            hits,
+            vec![(
+                EntityType::Mrn,
+                "13800900000".into(),
+                "13800900000".into(),
+                8,
+                19,
+                true
+            )],
+            "got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn k3_label_normalization() {
+        // 四种写法归一为同一清单项 apikey；结构化与文本形态各验一遍
+        for key in ["api_key", "apiKey", "API-KEY", "api key"] {
+            let text = format!(r#"{{"{key}":"syn-value-0001"}}"#);
+            let hits = detect_full(&text);
+            assert_eq!(hits.len(), 1, "key={key} got {hits:?}");
+            assert_eq!(hits[0].0, EntityType::Secret);
+            assert_eq!(hits[0].1, "syn-value-0001");
+
+            let text = format!("{key}=abcd1234");
+            let hits = detect_full(&text);
+            assert_eq!(hits.len(), 1, "key={key} got {hits:?}");
+            assert_eq!(hits[0].0, EntityType::Secret);
+            assert_eq!(hits[0].1, "abcd1234");
+        }
+    }
+
+    #[test]
+    fn k4_text_with_separator() {
+        let cases = [
+            ("password=hunter2", "hunter2"),
+            ("口令: syn-pw-001", "syn-pw-001"),
+            ("密码＝hunter2", "hunter2"), // 全角等号在归一化视图折叠为 '='
+            ("password = hunter2", "hunter2"),
+            ("就诊号：SYN-VISIT-200001", "SYN-VISIT-200001"),
+        ];
+        for (text, value) in cases {
+            let hits = detect_full(text);
+            assert_eq!(hits.len(), 1, "text={text} got {hits:?}");
+            assert_eq!(hits[0].1, value, "text={text}");
+        }
+        assert_eq!(detect_full("password=hunter2")[0].0, EntityType::Secret);
+        assert_eq!(detect_full("口令: syn-pw-001")[0].0, EntityType::Secret);
+    }
+
+    #[test]
+    fn k5_zh_adjacent() {
+        let text = "口令syn-pw-001需要重置。";
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        let (kind, raw, _, s, e, _) = &hits[0];
+        assert_eq!(*kind, EntityType::Secret);
+        assert_eq!(raw, "syn-pw-001", "黏连值止于中文，不吞后续语句");
+        assert_eq!((*s, *e), span_of(text, "syn-pw-001"));
+    }
+
+    #[test]
+    fn k6_negative_cases() {
+        for text in [
+            "口令错误",
+            "密码字段必填",
+            "mypassword=hunter2",
+            r#""token_type":"Bearer""#,
+            r#""max_tokens":1024"#,
+        ] {
+            let hits = detect_full(text);
+            assert!(hits.is_empty(), "text={text} 不应命中，got {hits:?}");
+        }
+    }
+
+    #[test]
+    fn k7_mrn_beats_phone() {
+        let text = "病历号13800900000已归档。";
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "容器优先：只允许一个实体，got {hits:?}");
+        let (kind, raw, _, s, e, num) = &hits[0];
+        assert_eq!(*kind, EntityType::Mrn);
+        assert!(!hits.iter().any(|h| h.0 == EntityType::Phone));
+        assert_eq!(raw, "13800900000");
+        assert_eq!((*s, *e), span_of(text, "13800900000"));
+        assert!(!num, "文本数字不是 JSON 字面量");
+    }
+
+    #[test]
+    fn k8_visit_no() {
+        let text = "就诊号SYN-VISIT-200001已生成。";
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::VisitNo);
+        assert_eq!(hits[0].1, "SYN-VISIT-200001");
+        // 归一化转大写：大小写两种写法同 token
+        assert_eq!(hits[0].2, "SYN-VISIT-200001");
+        let lower = detect_full("就诊号syn-visit-200001已生成。");
+        assert_eq!(lower[0].2, hits[0].2, "大小写必须归一化到同一值");
+    }
+
+    #[test]
+    fn k9_placeholder_protected() {
+        // 值已是合法占位符：零命中。注意占位符标签词 SECRET 本身在键名清单里，
+        // 全靠保护区优先级把容器丢弃，才保证幂等。
+        for text in [
+            r#"{"password":"[[MASK:SECRET:AAAAAAAA]]"}"#,
+            "password=[[MASK:SECRET:AAAAAAAA]]",
+        ] {
+            let hits = detect_full(text);
+            assert!(hits.is_empty(), "text={text} 应零命中，got {hits:?}");
+        }
+    }
+
+    #[test]
+    fn k10_empty_and_literals() {
+        for text in [
+            r#"{"password":""}"#,
+            r#"{"password":null}"#,
+            r#"{"password":true}"#,
+            r#"{"password":false}"#,
+            r#"{"token":null}"#,
+            r#"{"token":{}}"#,
+            r#"{"token":[]}"#,
+        ] {
+            let hits = detect_full(text);
+            assert!(hits.is_empty(), "text={text} 应零命中，got {hits:?}");
+        }
+    }
+
+    #[test]
+    fn k11_right_boundary() {
+        // 值终点不因右侧跟随字符不同而漂移
+        let a = detect_full("病历号SYN-MRN-100001已调阅");
+        let b = detect_full("病历号SYN-MRN-100001,");
+        assert_eq!(a.len(), 1);
+        assert_eq!(b.len(), 1);
+        assert_eq!(a[0].1, "SYN-MRN-100001");
+        assert_eq!((a[0].3, a[0].4), (b[0].3, b[0].4), "跨度必须一致");
+        assert_eq!(a[0].2, "SYN-MRN-100001", "Mrn 归一化转大写");
+    }
+
+    #[test]
+    fn k12_deterministic() {
+        let mixed = "口令syn-pw-001需要重置。病历号13800900000，就诊号SYN-VISIT-200001已生成。";
+        let a = detect_full(mixed);
+        let b = detect_full(mixed);
+        assert_eq!(a, b, "检测必须确定");
+        assert_eq!(a.len(), 3, "got {a:?}");
+    }
+
+    #[test]
+    fn k13_credential_form_wins_typing_inside_container() {
+        // 派发方裁定（批 D）：值整体匹配高置信度凭据形态时类型让给 CRED，
+        // 跨度不变、仍由容器命中产出。`仓库令牌ghp_...` 的评测金标即 CRED。
+        let text = "仓库令牌ghp_SYNTH000000000000001已吊销。";
+        let hits = detect_full(text);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Credential);
+        assert_eq!(
+            (hits[0].3, hits[0].4),
+            span_of(text, "ghp_SYNTH000000000000001")
+        );
+        // 结构化形态同样让渡
+        let hits = detect_full(r#"{"password":"sk-syn-abcdefghij1234567890"}"#);
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Credential);
+        // 值形态无凭据特征时维持容器类型
+        assert_eq!(
+            detect_full("口令syn-pw-001需要重置。")[0].0,
+            EntityType::Secret
+        );
+        assert_eq!(
+            detect_full("病历号13800900000已归档。")[0].0,
+            EntityType::Mrn
+        );
+        // 部分匹配不让渡：值整体不是凭据（Bearer 前缀 + JWT）保持 SECRET 整值遮蔽
+        let hits = detect_full(
+            r#"{"authorization":"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMtdXNlci0wMDAxMjM0NTY3ODkifQ.abcdefghijklmnopqrstuvwxyz"}"#,
+        );
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Secret);
     }
 }

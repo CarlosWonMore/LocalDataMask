@@ -37,7 +37,12 @@ pub struct SnapshotEntry {
     pub value: Vec<u8>,
     pub class: EntityClass,
     pub json_number_literal: bool,
+    /// sealed 条目（键名命中的秘密值）：vault 只有摘要，`value` 必为空，任何出口都拒绝
+    pub sealed: bool,
 }
+
+/// sealed 条目被恢复请求命中时的统一拒绝理由。
+const SEALED_DENIED_REASON: &str = "keyed-secret-sealed";
 
 /// 请求 vault 的只读快照（token -> 值），供文本恢复执行。
 #[derive(Default, Clone)]
@@ -51,12 +56,15 @@ impl Snapshot {
             .snapshot_entries()
             .into_iter()
             .map(|(k, e)| {
+                let sealed = e.3;
                 (
                     k,
                     SnapshotEntry {
-                        value: e.0,
+                        // sealed 条目不得携带原值（vault 里本来也只有摘要）
+                        value: if sealed { Vec::new() } else { e.0 },
                         class: e.1,
                         json_number_literal: e.2,
+                        sealed,
                     },
                 )
             })
@@ -65,10 +73,12 @@ impl Snapshot {
     }
     pub fn merge_from(&mut self, vault: &Vault) {
         for (k, e) in vault.snapshot_entries() {
+            let sealed = e.3;
             self.map.entry(k).or_insert(SnapshotEntry {
-                value: e.0,
+                value: if sealed { Vec::new() } else { e.0 },
                 class: e.1,
                 json_number_literal: e.2,
+                sealed,
             });
         }
     }
@@ -104,6 +114,11 @@ impl ResolveView for TextRestore<'_> {
     fn resolve(&self, placeholder: &str) -> Result<Option<ResolvedText>, MaskError> {
         match self.snap.get(placeholder) {
             None => Ok(None),
+            // sealed 判定必须先于 deny_secrets：vault 里根本没有原值，
+            // 即使调用方未开启 deny_secrets 也不得返回空串冒充原值。
+            Some(e) if e.sealed => Err(MaskError::CredentialPolicyDenied {
+                reason: SEALED_DENIED_REASON,
+            }),
             Some(e) if self.deny_secrets && e.class == EntityClass::TransportSecret => {
                 Err(MaskError::CredentialPolicyDenied {
                     reason: "secret-never-restored-in-text",
@@ -112,6 +127,7 @@ impl ResolveView for TextRestore<'_> {
             Some(e) => Ok(Some(ResolvedText {
                 value: e.value.clone(),
                 unquote_if_wrapped: false,
+                sealed: false,
             })),
         }
     }
@@ -835,7 +851,26 @@ fn restore_walk(
             Ok(())
         }
         Value::String(s) => {
-            let has_tokens = !find_placeholders(s).is_empty();
+            let found = find_placeholders(s);
+            // sealed 占位符在任何字段策略下都拒绝整次调用：vault 里只有摘要，
+            // 恢复只能得到空串，那会把秘密字段静默清空并掩盖配置错误。
+            if found
+                .iter()
+                .any(|(s0, e0, _, _)| snap.get(&s[*s0..*e0]).is_some_and(|en| en.sealed))
+            {
+                audit.record(
+                    AuditEvent::new(
+                        AuditAction::ToolRejected,
+                        ctx.correlation.clone(),
+                        CURRENT_VERSIONS,
+                    )
+                    .with_block("tool_args", format!("{tool}#{path}")),
+                );
+                return Err(MaskError::CredentialPolicyDenied {
+                    reason: SEALED_DENIED_REASON,
+                });
+            }
+            let has_tokens = !found.is_empty();
             let pol = policy.lookup(path);
             match pol {
                 None | Some(FieldPolicy::Forbidden) => {
@@ -1446,4 +1481,72 @@ pub fn append_messages(current_body: &[u8], additions: &[Value]) -> Vec<u8> {
     out.extend_from_slice(&seg);
     out.extend_from_slice(&current_body[insert_at..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ldm_core::model::{Entity, EntityType};
+    use ldm_core::scope::TokenScope;
+    use ldm_store::engine::{mask, MaskItemWire, NoCredentials};
+    use ldm_store::vault::KeyRing;
+
+    /// S2：sealed 占位符在**文本入口**必须被拒绝，且 `deny_secrets = false` 也不例外。
+    /// 关键断言是「拒绝」而不是 `Ok("")`——空串会让下游静默清空秘密字段。
+    #[test]
+    fn s2_sealed_placeholder_is_denied_for_any_deny_secrets_setting() {
+        let keys = KeyRing::new(b"unit-test-master-key");
+        let scope = TokenScope::new("tenant-a", "client-1", "l0v1");
+        let mut vault = Vault::new_request("r1");
+        let secret = b"hunter2";
+        let entity = Entity {
+            kind: EntityType::Secret,
+            decoded_start: 0,
+            decoded_end: secret.len(),
+            raw: secret.to_vec(),
+            normalized: secret.to_vec(),
+            from_number_literal: false,
+            detector_revision: 1,
+        };
+        let (masked, _patches) = mask(
+            "hunter2",
+            vec![MaskItemWire {
+                entity,
+                src_start: 0,
+                src_end: secret.len(),
+            }],
+            &keys,
+            &scope,
+            &mut vault,
+            &NoCredentials,
+        )
+        .unwrap();
+        assert!(masked.starts_with("[[MASK:SECRET:"), "masked={masked}");
+
+        let snap = Snapshot::from_vault(&vault);
+        let entry = snap.get(&masked).expect("快照必须包含 sealed 条目");
+        assert!(entry.sealed);
+        assert!(entry.value.is_empty(), "快照不得携带 Secret 原值");
+
+        for deny_secrets in [true, false] {
+            let resolver = TextRestore {
+                snap: &snap,
+                deny_secrets,
+            };
+            match resolver.resolve(&masked) {
+                Err(MaskError::CredentialPolicyDenied { reason }) => {
+                    assert_eq!(reason, "keyed-secret-sealed")
+                }
+                other => panic!("deny_secrets={deny_secrets} 必须拒绝，实际: {other:?}"),
+            }
+            // 整体文本回填同样失败关闭，绝不产出空串替换。
+            let err = rehydrate_patches(&format!("前{masked}后"), &resolver).unwrap_err();
+            assert!(matches!(
+                err,
+                MaskError::CredentialPolicyDenied {
+                    reason: "keyed-secret-sealed"
+                }
+            ));
+        }
+    }
 }

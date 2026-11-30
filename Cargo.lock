@@ -156,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "hmac",
  "ldm-core",
+ "ldm-detector",
  "sha2",
  "zeroize",
 ]

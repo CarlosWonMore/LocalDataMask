@@ -12,8 +12,13 @@ use ldm_core::error::MaskError;
 use ldm_core::model::{Entity, EntityType};
 use ldm_core::placeholder::find_placeholders;
 
-use crate::vault::{entry_from_entity, secret_fingerprint, KeyRing, TokenDeriver, Vault};
+use crate::vault::{
+    entry_from_entity, entry_from_entity_sealed, secret_fingerprint, KeyRing, TokenDeriver, Vault,
+};
 use ldm_core::scope::TokenScope;
+
+/// sealed 条目被恢复请求命中时的统一拒绝理由（缺失/未知 token 走 VaultMiss）。
+const SEALED_DENIED_REASON: &str = "keyed-secret-sealed";
 
 /// 待替换项：跨度已映射回原文字节坐标。
 #[derive(Debug, Clone)]
@@ -101,7 +106,13 @@ pub fn mask(
             }
             kind => {
                 let derived = TokenDeriver::derive(keys, token_scope, kind, &entity.normalized);
-                let (ph, entry) = entry_from_entity(entity, &derived.suffix);
+                // Secret（键名规则命中的密码/令牌/密钥）只登记摘要：原值不驻留，
+                // 因而任何恢复路径都不可能还原，不依赖调用方记得传 deny_secrets。
+                let (ph, entry) = if kind == EntityType::Secret {
+                    entry_from_entity_sealed(entity, &derived.suffix, keys)
+                } else {
+                    entry_from_entity(entity, &derived.suffix)
+                };
                 vault.bind(ph, entry)?;
                 if entity.from_number_literal {
                     // JSON 数字字面量 -> 带引号的字符串占位（恢复时按原类型回转）
@@ -134,6 +145,15 @@ pub struct ResolvedText {
     pub value: Vec<u8>,
     /// 原值为 JSON 数字字面量：恢复时剥掉包裹占位符的一对引号
     pub unquote_if_wrapped: bool,
+    /// sealed 条目（vault 只有摘要）：任何文本恢复都必须拒绝，绝不以空串代偿
+    pub sealed: bool,
+}
+
+/// sealed 条目的统一拒绝：不给值、不给空串，失败关闭。
+fn deny_sealed() -> MaskError {
+    MaskError::CredentialPolicyDenied {
+        reason: SEALED_DENIED_REASON,
+    }
 }
 
 /// 一次成型文本回填，同时返回同坐标补丁表（proxy 用补丁把恢复映射回 raw span）。
@@ -161,6 +181,9 @@ pub fn rehydrate_patches(
         let r = resolver.resolve(ph)?.ok_or_else(|| MaskError::VaultMiss {
             token: ph.to_string(),
         })?;
+        if r.sealed {
+            return Err(deny_sealed());
+        }
         let repl = String::from_utf8_lossy(&r.value).into_owned();
         patches.push(MaskPatch {
             start: s,
@@ -195,6 +218,9 @@ pub fn rehydrate(src: &str, resolver: &dyn ResolveView) -> Result<String, MaskEr
         let r = resolver.resolve(ph)?.ok_or_else(|| MaskError::VaultMiss {
             token: ph.to_string(),
         })?;
+        if r.sealed {
+            return Err(deny_sealed());
+        }
         if r.unquote_if_wrapped && out.ends_with('"') && src.as_bytes().get(e) == Some(&b'"') {
             out.pop();
             out.push_str(&String::from_utf8_lossy(&r.value));
@@ -328,6 +354,9 @@ fn could_be_placeholder(tail: &[u8]) -> bool {
         "CRED:",
         "REF:",
         "NUM:",
+        "SECRET:",
+        "MRN:",
+        "VISIT_NO:",
     ];
     let k = tail.len().min(P.len());
     if P[..k] != tail[..k] {
@@ -385,7 +414,18 @@ fn valid_inner(inner: &str) -> bool {
     };
     let ok_tag = matches!(
         tag,
-        "PHONE" | "IDCARD" | "BANKCARD" | "EMAIL" | "NAME" | "GENERIC" | "CRED" | "REF" | "NUM"
+        "PHONE"
+            | "IDCARD"
+            | "BANKCARD"
+            | "EMAIL"
+            | "NAME"
+            | "GENERIC"
+            | "CRED"
+            | "REF"
+            | "NUM"
+            | "SECRET"
+            | "MRN"
+            | "VISIT_NO"
     );
     ok_tag && suffix.len() == 8 && suffix.chars().all(is_base32_char)
 }
@@ -404,6 +444,9 @@ fn rehydrate_head(head: &str, resolver: &dyn ResolveView) -> Result<String, Mask
         let r = resolver.resolve(ph)?.ok_or_else(|| MaskError::VaultMiss {
             token: ph.to_string(),
         })?;
+        if r.sealed {
+            return Err(deny_sealed());
+        }
         if r.unquote_if_wrapped && out.ends_with('"') && head.as_bytes().get(e) == Some(&b'"') {
             out.pop();
             out.push_str(&String::from_utf8_lossy(&r.value));
@@ -428,6 +471,7 @@ mod tests {
             Ok(self.0.resolve(placeholder).map(|r| ResolvedText {
                 value: r.value,
                 unquote_if_wrapped: r.json_number_literal,
+                sealed: r.sealed,
             }))
         }
     }
@@ -707,6 +751,7 @@ mod tests {
                 normalized: b"19900009999".to_vec(),
                 raw: zeroize::Zeroizing::new(secret.as_bytes().to_vec()),
                 json_number_literal: false,
+                sealed: false,
             };
             // 制造同 token 不同归一化值的碰撞
             v2.bind(masked.clone(), other.clone()).unwrap();

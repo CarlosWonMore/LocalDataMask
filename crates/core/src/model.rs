@@ -62,6 +62,12 @@ pub enum EntityType {
     CredentialRefTag,
     /// 非敏感但被模型结构化为字符串的数值（tool 参数数值恢复用）
     NumberCoerce,
+    /// 键名规则命中的秘密值（密码/令牌/密钥）：永不恢复，vault 只存摘要
+    Secret,
+    /// 病历号类院内标识
+    Mrn,
+    /// 就诊号类
+    VisitNo,
 }
 
 impl EntityType {
@@ -78,14 +84,19 @@ impl EntityType {
             Credential => "CRED",
             CredentialRefTag => "REF",
             NumberCoerce => "NUM",
+            Secret => "SECRET",
+            Mrn => "MRN",
+            VisitNo => "VISIT_NO",
         }
     }
 
     pub fn class(&self) -> EntityClass {
         use EntityType::*;
         match self {
-            Phone | IdCard | BankCard | Email | Name | Generic | NumberCoerce => EntityClass::Pii,
-            Credential => EntityClass::TransportSecret,
+            Phone | IdCard | BankCard | Email | Name | Generic | NumberCoerce | Mrn | VisitNo => {
+                EntityClass::Pii
+            }
+            Credential | Secret => EntityClass::TransportSecret,
             CredentialRefTag => EntityClass::CredentialRef,
         }
     }

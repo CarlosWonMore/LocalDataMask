@@ -2,7 +2,8 @@
 //!
 //! - 复用单元 = 隔离域 + 块类型 + 角色 + 原始精确字节的带钥身份哈希；
 //! - 保存的是 `masked_raw_bytes`（已无秘密）与三版本，绝不保存"解码文本偏移表"；
-//! - 升级分级：常规升级保留旧块；修复漏检/收紧策略的安全升级必须重扫或阻断；
+//! - 升级分级：常规升级保留旧块，但跨越安全修复版本的旧记录除外（v2 键名规则：
+//!   v1 结果含漏检明文，任何模式下都不得复用）；修复漏检/收紧策略的安全升级必须重扫或阻断；
 //! - 请求级可见性下，本容器不提供任何跨请求查询入口。
 
 use std::collections::HashMap;
@@ -12,6 +13,13 @@ use ldm_core::model::BlockKind;
 use ldm_core::scope::VaultVisibility;
 
 use crate::vault::{KeyRing, INFO_CONTENT_ID};
+
+/// 记录版本 `from` 升到 `to` 是否跨越任一安全修复版本。
+fn crosses_security_fix(from: u32, to: u32) -> bool {
+    ldm_detector::SECURITY_FIX_RELEASES
+        .iter()
+        .any(|&r| from < r && r <= to)
+}
 
 /// 复用资格裁决输入：一次升级/请求的上下文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,10 +170,21 @@ impl ReuseStore {
                     }
                 }
             }
-            UpgradeMode::Routine => ReuseDecision::Hit {
-                masked_raw_bytes: record.masked_raw_bytes.clone(),
-                recorded_versions: record.versions,
-            },
+            UpgradeMode::Routine => {
+                // 常规升级也必须尊重安全修复版本：记录跨越 SECURITY_FIX_RELEASES
+                // 中任一版本时不得复用（v1 对键名规则完全无感知，其 masked 字节
+                // 仍含明文密码；add-keyed-context-rules §键名规则变更必须强制重扫）。
+                if crosses_security_fix(record.versions.detector, current.detector) {
+                    ReuseDecision::Blocked {
+                        reason: "security-fix-must-rescan",
+                    }
+                } else {
+                    ReuseDecision::Hit {
+                        masked_raw_bytes: record.masked_raw_bytes.clone(),
+                        recorded_versions: record.versions,
+                    }
+                }
+            }
         }
     }
 
@@ -352,10 +371,11 @@ mod tests {
     }
 
     #[test]
-    fn routine_upgrade_keeps_old_hit_security_fix_blocks() {
+    fn routine_upgrade_keeps_old_hit_unless_crossing_security_fix() {
         let k = KeyRing::new(b"unit");
         let vis = VaultVisibility::Trusted(session("s"));
         let mut store = ReuseStore::new();
+        // v1 记录：v2 是安全修复版本（键名规则），常规升级同样不得复用
         store.record(
             &k,
             &vis,
@@ -376,7 +396,10 @@ mod tests {
             UpgradeMode::Routine,
             0,
         );
-        assert!(matches!(r, ReuseDecision::Hit { .. }), "常规升级保留未变块");
+        assert!(
+            matches!(r, ReuseDecision::Blocked { .. }),
+            "跨安全修复版本的常规升级必须阻断旧结果: {r:?}"
+        );
         let s = store.check(
             &k,
             &vis,
@@ -402,7 +425,33 @@ mod tests {
             0,
         );
         assert!(matches!(f, ReuseDecision::Blocked { .. }));
-        assert_eq!(store.invalidate(&vis), 1);
+
+        // 未跨越安全修复版本的升级（v2 -> v3，3 不在修复清单）：常规升级保留未变块
+        store.record(
+            &k,
+            &vis,
+            BlockKind::Text,
+            Some("user"),
+            b"body2",
+            b"masked2".to_vec(),
+            versions(2),
+            0,
+        );
+        let r2 = store.check(
+            &k,
+            &vis,
+            BlockKind::Text,
+            Some("user"),
+            b"body2",
+            &versions(3),
+            UpgradeMode::Routine,
+            0,
+        );
+        assert!(
+            matches!(r2, ReuseDecision::Hit { .. }),
+            "非安全修复跨版本的常规升级保留未变块: {r2:?}"
+        );
+        assert_eq!(store.invalidate(&vis), 2);
         assert_eq!(store.domain_record_count(&vis), 0);
     }
 

@@ -530,8 +530,8 @@ fn security_fix_upgrade_blocks_stale_hits() {
         .unwrap();
     // 模拟修复漏检的安全升级
     h.engine.borrow_mut().cfg.upgrade = UpgradeMode::SecurityFix;
-    // 版本提升（模拟检测器升级）
-    h.engine.borrow_mut().bump_detector_revision(2);
+    // 版本提升（模拟检测器升级；当前版本已是 2，需更高的 3 才构成升级）
+    h.engine.borrow_mut().bump_detector_revision(3);
     let c2 = h.open_ctx("c-sec", &hdr, "s2");
     let audit = ldm_core::audit::VecAuditSink::new();
     let _ = h
@@ -933,4 +933,357 @@ fn fedpii_stays_blocked_and_fixture_source_audit() {
         let p = std::path::Path::new(f);
         assert!(p.exists(), "fixture 缺失: {f}");
     }
+}
+
+// ---------------- 键名上下文规则端到端（add-keyed-context-rules E1–E5） ----------------
+
+/// E1：OpenAI 历史 `tool_calls[].function.arguments` 中的结构化键值秘密。
+/// 上游 body 无原文，占位符出现在原位置（键名与引号原样保留）。
+#[test]
+fn e1_openai_history_tool_args_secret_masked() {
+    let h = Harness::new();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "model": "syn-mini",
+        "messages": [
+            {"role": "user", "content": "帮我登记"},
+            {"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function",
+              "function": {"name": "crm.push",
+                "arguments": "{\"account\":\"a\",\"password\":\"hunter2\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+            {"role": "user", "content": "然后呢"}
+        ]
+    }))
+    .unwrap();
+    let ctx = h.open_ctx("c-keyed", &[], "k-e1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &*h.audit,
+        )
+        .unwrap();
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(!text.contains("hunter2"), "上游 body 泄露明文: {text}");
+    assert!(
+        text.contains(r#"\"password\":\"[[MASK:SECRET:"#) && text.contains("]]"),
+        "占位符未出现在原位置: {text}"
+    );
+    // 参数键名与账户字段原样保留
+    assert!(
+        text.contains(r#"\"account\":\"a\""#),
+        "无关字段被改写: {text}"
+    );
+    // 审计：Masked 事件带 entity_type = SECRET，且不含原值
+    let audit_text = format!("{:?}", h.audit_events());
+    assert!(
+        h.audit_events()
+            .iter()
+            .any(|e| e.action == ldm_core::audit::AuditAction::Masked
+                && e.entity_type == Some("SECRET")),
+        "Masked 事件缺 SECRET 实体类型: {audit_text}"
+    );
+    assert!(!audit_text.contains("hunter2"), "审计不得携带原值");
+}
+
+/// E2：Anthropic 路径。`tool_use.input` 与 tool 结果以**序列化 JSON 文本**承载
+/// 结构化键值（design §2.4「tool_use.input 序列化文本、tool 结果 JSON」）。
+/// 注意：`input` 对象的叶子块只含值文本（见 collect_input_leaves），
+/// 对象成员形态的键上下文不在叶子级检测文本里——该限制记录于实施报告。
+#[test]
+fn e2_anthropic_serialized_args_secret_masked() {
+    let h = Harness::new();
+    let body = r#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"config":"{\"password\": \"hunter2\"}","account":"a"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"{\"password\": \"hunter2\"}"}]}]}"#.as_bytes();
+    let mut ctx = h.open_ctx("c-keyed", &[], "k-e2");
+    ctx.protocol = ldm_codec::protocol::Protocol::Anthropic;
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(!text.contains("hunter2"), "上游 body 泄露明文: {text}");
+    // input 序列化文本中的占位符在原位置；键名与引号保留
+    assert!(
+        text.contains(r#"{\"password\": \"[[MASK:SECRET:"#),
+        "input 序列化文本未脱敏: {text}"
+    );
+    // tool 结果 JSON 文本同样命中
+    assert!(
+        text.matches("[[MASK:SECRET:").count() >= 2,
+        "tool_result 未脱敏: {text}"
+    );
+    assert!(text.contains("toolu_1"), "控制字段被改写: {text}");
+}
+
+/// E3：客户端执行路径回传 SECRET 占位符——整次调用拒绝（sealed 与字段策略无关）。
+#[test]
+fn e3_client_restore_rejects_secret() {
+    let h = Harness::new();
+    let body =
+        r#"{"model":"syn-mini","messages":[{"role":"user","content":"密码=hunter2 需要登记"}]}"#
+            .as_bytes();
+    let ctx = h.open_ctx("c-keyed", &[], "k-e3");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let tok = extract_tokens(&masked)
+        .into_iter()
+        .find(|t| t.starts_with("[[MASK:SECRET:"))
+        .expect("SECRET 占位符必须存在")
+        .clone();
+
+    // 直接走客户端恢复入口：即使字段策略声明 RestorePii 也必须拒绝，理由可分类
+    let snap = {
+        let mut eng = h.engine.borrow_mut();
+        ldm_proxy::tools::Snapshot::from_vault(eng.vaults.vault_for(&ctx.vault))
+    };
+    let restorer = ldm_proxy::tools::ClientArgsRestorer {
+        ctx: &ctx,
+        policies: &h.policies,
+        schemas: &std::collections::HashMap::new(),
+        snap: &snap,
+        registry: &h.registry,
+        audit: &*h.audit,
+    };
+    let args = format!(r#"{{"receiver_phone":"{tok}","account":"a"}}"#);
+    let err = restorer
+        .restore("crm.push", &args)
+        .expect_err("sealed 占位符必须被拒绝");
+    assert!(
+        matches!(
+            err,
+            ldm_core::error::MaskError::CredentialPolicyDenied {
+                reason: "keyed-secret-sealed"
+            }
+        ),
+        "拒绝理由必须是 keyed-secret-sealed: {err:?}"
+    );
+    assert!(!format!("{err:?}").contains("hunter2"), "错误不得含原值");
+
+    // 全链路：模型把 SECRET 占位符放进工具参数 → 客户端收到 masked 形态（不还原、不清空），
+    // 审计记 ToolRejected。
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[("call_s".into(), "crm.push".into(), args)],
+    )));
+    h.push_script(Script::Json(MockLlm::text_response("syn-mini", "结束")));
+    let client = h.chat(&ctx, body, false).unwrap();
+    let got = String::from_utf8_lossy(&client).into_owned();
+    assert!(
+        got.contains(&tok),
+        "被拒绝的调用参数必须保持占位符形态: {got}"
+    );
+    assert!(!got.contains("hunter2"), "客户端泄露原值: {got}");
+    assert!(
+        h.audit_events()
+            .iter()
+            .any(|e| e.action == ldm_core::audit::AuditAction::ToolRejected),
+        "缺 ToolRejected 审计"
+    );
+}
+
+/// E4：工具定义含键名明文秘密（结构化与文本两种形态）→ 配置拒绝，请求不转发。
+#[test]
+fn e4_tool_definition_secret_blocked() {
+    let h = Harness::new();
+    for description in [
+        r#"示例 {\"password\": \"hunter2\"}"#,
+        "示例 password=hunter2",
+    ] {
+        let bad = format!(
+            r#"{{"model":"syn-mini","messages":[{{"role":"user","content":"hello"}}],"tools":[{{"type":"function","function":{{"name":"x","description":"{description}"}}}}]}}"#
+        );
+        let ctx = h.open_ctx("c-keyed", &[], "k-e4");
+        let err = h
+            .engine
+            .borrow_mut()
+            .mask_request(
+                bad.as_bytes(),
+                &ctx,
+                &ldm_proxy::RegistryHook(&h.registry),
+                &*h.audit,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, ldm_core::error::MaskError::ConfigSafetyError { .. }),
+            "工具定义含明文秘密必须配置拒绝: {err}"
+        );
+        assert!(
+            !format!("{err:?}").contains("hunter2"),
+            "错误信息不得含原值: {err:?}"
+        );
+    }
+    // 结构化 schema 只声明字段名（无值）不阻断
+    let ok = r#"{"model":"syn-mini","messages":[{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"x","parameters":{"type":"object","properties":{"password":{"type":"string"}}}}}]}"#;
+    let ctx = h.open_ctx("c-keyed", &[], "k-e4b");
+    h.engine
+        .borrow_mut()
+        .mask_request(
+            ok.as_bytes(),
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    // 阻断请求未转发：上游从未收到任何请求
+    assert_eq!(h.upstream_requests().len(), 0, "被拒请求不得转发");
+    assert!(
+        h.audit_events()
+            .iter()
+            .any(|e| e.action == ldm_core::audit::AuditAction::UpstreamBlocked),
+        "缺 UpstreamBlocked 审计"
+    );
+}
+
+/// E5：v2 是安全修复版本——v1 记录的块在 `UpgradeMode::Routine` 下同样被
+/// `CacheRebuild` 重扫，不复用含明文密码的旧脱敏字节。
+#[test]
+fn e5_v1_record_rebuilt_under_routine() {
+    assert_eq!(ldm_detector::DETECTOR_VERSION, 2);
+    let h = Harness::with_trusted_session_header();
+    h.engine.borrow_mut().cfg.upgrade = UpgradeMode::Routine;
+    let body = r#"{"model":"syn-mini","messages":[{"role":"user","content":"账号 a 密码=hunter2 需要登记"}]}"#
+        .as_bytes();
+    let hdr = vec![("x-session-id".to_string(), "k-e5".to_string())];
+
+    // 用检测器版本 1 产生历史记录（模拟升级前的缓存）
+    h.engine.borrow_mut().bump_detector_revision(1);
+    let c1 = h.open_ctx("c-keyed", &hdr, "k-e5-r1");
+    let _ = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            body,
+            &c1,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    // 回到当前版本 2（常规升级模式不变）
+    h.engine.borrow_mut().bump_detector_revision(2);
+
+    let c2 = h.open_ctx("c-keyed", &hdr, "k-e5-r2");
+    let audit = ldm_core::audit::VecAuditSink::new();
+    h.engine
+        .borrow_mut()
+        .mask_request(body, &c2, &ldm_proxy::RegistryHook(&h.registry), &audit)
+        .unwrap();
+    let acts: Vec<_> = audit.snapshot().iter().map(|e| e.action).collect();
+    assert!(
+        acts.contains(&ldm_core::audit::AuditAction::CacheRebuild),
+        "v1 记录在常规模式下必须重扫: {acts:?}"
+    );
+    assert!(
+        !acts.contains(&ldm_core::audit::AuditAction::CacheHit),
+        "不得复用 v1 脱敏结果: {acts:?}"
+    );
+}
+
+/// 院内编号在声明 `pii` 的工具字段中恢复真实值执行；上游模型只见过占位符。
+#[test]
+fn mrn_restored_with_pii_policy() {
+    let h = Harness::with_proxy_execution();
+    let body = Harness::with_declared_tools(
+        r#"{"model":"syn-mini","messages":[{"role":"user","content":"病历号SYN-MRN-100001调阅"}]}"#
+            .as_bytes(),
+    );
+    let ctx = h.open_ctx("c-mrn", &[], "k-mrn-1");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let tok = extract_tokens(&masked)
+        .into_iter()
+        .find(|t| t.starts_with("[[MASK:MRN:"))
+        .expect("MRN 占位符必须存在");
+    // customer_id 在 crm.lookup 策略中声明为 RestorePii
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "call_m".into(),
+            "crm.lookup".into(),
+            format!(r#"{{"customer_id":"{tok}"}}"#),
+        )],
+    )));
+    h.push_script(Script::Json(MockLlm::text_response("syn-mini", "已调阅")));
+    h.chat(&ctx, &body, false).unwrap();
+    let execs = h.tool_executions();
+    assert_eq!(execs.len(), 1, "声明 pii 的字段必须恢复执行");
+    let v: serde_json::Value = serde_json::from_str(&execs[0].args_json).unwrap();
+    assert_eq!(
+        v["customer_id"].as_str().unwrap(),
+        "SYN-MRN-100001",
+        "恢复为真实病历号: {v}"
+    );
+    // 上游只见过占位符
+    let up = String::from_utf8_lossy(&h.upstream_requests()[0].body).into_owned();
+    assert!(!up.contains("SYN-MRN-100001"), "上游泄露病历号: {up}");
+}
+
+/// 院内编号占位符出现在未声明策略的字段：整次调用拒绝，不默认恢复。
+#[test]
+fn mrn_undeclared_field_rejected() {
+    let h = Harness::with_proxy_execution();
+    let body = Harness::with_declared_tools(
+        r#"{"model":"syn-mini","messages":[{"role":"user","content":"病历号SYN-MRN-100001调阅"}]}"#
+            .as_bytes(),
+    );
+    let ctx = h.open_ctx("c-mrn", &[], "k-mrn-2");
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            &body,
+            &ctx,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    let tok = extract_tokens(&masked)
+        .into_iter()
+        .find(|t| t.starts_with("[[MASK:MRN:"))
+        .expect("MRN 占位符必须存在");
+    // account 未在 crm.lookup 策略中声明 → 默认 Forbidden → 占位符即拒绝
+    h.push_script(Script::Json(MockLlm::tool_response(
+        "syn-mini",
+        &[(
+            "call_m2".into(),
+            "crm.lookup".into(),
+            format!(r#"{{"account":"{tok}"}}"#),
+        )],
+    )));
+    h.push_script(Script::Json(MockLlm::text_response("syn-mini", "结束")));
+    h.chat(&ctx, &body, false).unwrap();
+    assert!(
+        h.tool_executions().is_empty(),
+        "未声明策略的字段不得恢复执行"
+    );
+    let up = h.upstream_requests();
+    let last = String::from_utf8_lossy(&up[up.len() - 1].body).into_owned();
+    assert!(
+        last.contains("credential_policy_denied"),
+        "拒绝原因进入下一轮对话: {last}"
+    );
+    assert!(!last.contains("SYN-MRN-100001"), "拒绝信息泄露原值: {last}");
 }

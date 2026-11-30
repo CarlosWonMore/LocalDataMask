@@ -23,6 +23,8 @@ pub const INFO_CLIENT_FINGERPRINT: &[u8] = b"ldm/client-fpr:v1";
 pub const INFO_CONTENT_ID: &[u8] = b"ldm/content-id:v1";
 pub const INFO_CORRELATION: &[u8] = b"ldm/correlation:v1";
 pub const INFO_SECRET_FPR: &[u8] = b"ldm/secret-fpr:v1";
+/// sealed 条目的归一化域：只存摘要，永远无法反推原值。
+pub const INFO_SEALED_ENTRY: &[u8] = b"ldm/sealed-entry:v1";
 const INFO_SCOPE_KEY: &[u8] = b"ldm/scope-key:v1";
 
 /// 主密钥库。真实部署来自受保护配置；测试注入固定值验证确定性。
@@ -104,12 +106,14 @@ pub fn correlation_id(keys: &KeyRing, seed: &[u8]) -> String {
 }
 
 /// vault 登记项。`json_number_literal` 记录原值是 JSON 数字字面量（类型恢复依据）。
+/// `sealed` 的条目只存摘要（`raw` 为空），任何恢复入口都必须拒绝。
 #[derive(Debug, Clone)]
 pub struct VaultEntry {
     pub entity_type: EntityType,
     pub normalized: Vec<u8>,
     pub raw: Zeroizing<Vec<u8>>,
     pub json_number_literal: bool,
+    pub sealed: bool,
 }
 
 /// 从检测实体构造登记项（token 已由派生器给出）。
@@ -122,12 +126,40 @@ pub fn entry_from_entity(entity: &Entity, placeholder_suffix: &str) -> (String, 
             normalized: entity.normalized.clone(),
             raw: Zeroizing::new(entity.raw.clone()),
             json_number_literal: entity.from_number_literal,
+            sealed: false,
         },
     )
 }
 
-/// 快照条目：占位符 ->（原值、类别、数字字面量标记）。
-pub type SnapshotItem = (Vec<u8>, EntityClass, bool);
+/// 从检测实体构造 **sealed** 登记项：不持有原值，只存带域分隔的摘要。
+///
+/// 唯一性语义与普通条目一致：`normalized` 是 `HMAC(type_tag ‖ 0x1f ‖ value)` 的
+/// 32 字节摘要，同值同摘要、不同值不同摘要，`bind` 的查重与碰撞判定无需改动。
+pub fn entry_from_entity_sealed(
+    entity: &Entity,
+    placeholder_suffix: &str,
+    keys: &KeyRing,
+) -> (String, VaultEntry) {
+    let placeholder = ldm_core::placeholder::format(entity.kind, placeholder_suffix);
+    let mut input = Zeroizing::new(Vec::with_capacity(entity.normalized.len() + 16));
+    input.extend_from_slice(entity.kind.tag().as_bytes());
+    input.push(0x1f);
+    input.extend_from_slice(&entity.normalized);
+    let digest = keys.mac(INFO_SEALED_ENTRY, &input).to_vec();
+    (
+        placeholder,
+        VaultEntry {
+            entity_type: entity.kind,
+            normalized: digest,
+            raw: Zeroizing::new(Vec::new()),
+            json_number_literal: entity.from_number_literal,
+            sealed: true,
+        },
+    )
+}
+
+/// 快照条目：占位符 ->（原值、类别、数字字面量标记、sealed 标记）。
+pub type SnapshotItem = (Vec<u8>, EntityClass, bool, bool);
 
 /// 一个 VaultVisibility 一个实例：token ↔ 值映射，唯一性约束见模块注释。
 pub struct Vault {
@@ -192,7 +224,7 @@ impl Vault {
         Ok(())
     }
 
-    /// 按占位符文本解析（含类型/类别/coerce 标记）。
+    /// 按占位符文本解析（含类型/类别/coerce/sealed 标记）。
     pub fn resolve(&self, placeholder: &str) -> Option<ResolvedValue> {
         let e = self.by_token.get(placeholder)?;
         Some(ResolvedValue {
@@ -200,6 +232,7 @@ impl Vault {
             class: e.entity_type.class(),
             value: e.raw.to_vec(),
             json_number_literal: e.json_number_literal,
+            sealed: e.sealed,
         })
     }
 
@@ -209,7 +242,7 @@ impl Vault {
         self.by_value.clear();
     }
 
-    /// 只读快照：占位符文本 ->（原值, 类别, 数字字面量标记）。
+    /// 只读快照：占位符文本 ->（原值, 类别, 数字字面量标记, sealed 标记）。
     /// 用于流式/执行阶段的无借用冲突读取（本轮 mask 后复制）。
     pub fn snapshot_entries(&self) -> Vec<(String, SnapshotItem)> {
         self.by_token
@@ -217,7 +250,12 @@ impl Vault {
             .map(|(k, e)| {
                 (
                     k.clone(),
-                    (e.raw.to_vec(), e.entity_type.class(), e.json_number_literal),
+                    (
+                        e.raw.to_vec(),
+                        e.entity_type.class(),
+                        e.json_number_literal,
+                        e.sealed,
+                    ),
                 )
             })
             .collect()
@@ -230,6 +268,8 @@ pub struct ResolvedValue {
     pub class: EntityClass,
     pub value: Vec<u8>,
     pub json_number_literal: bool,
+    /// sealed 条目只有摘要：调用方必须拒绝，而不是把空值当作原值。
+    pub sealed: bool,
 }
 
 /// 请求级 vault 容器：uuid -> Vault，结束销毁。
@@ -366,6 +406,7 @@ mod tests {
             normalized: b"13800000001".to_vec(),
             raw: Zeroizing::new(b"13800000001".to_vec()),
             json_number_literal: false,
+            sealed: false,
         };
         vault.bind("[[MASK:PHONE:AAAAAAAA]]", e1.clone()).unwrap();
         // 同值同 token 幂等
@@ -376,6 +417,7 @@ mod tests {
             normalized: b"13800000002".to_vec(),
             raw: Zeroizing::new(b"13800000002".to_vec()),
             json_number_literal: false,
+            sealed: false,
         };
         let err = vault.bind("[[MASK:PHONE:AAAAAAAA]]", e2).unwrap_err();
         assert!(matches!(err, MaskError::MappingCollision { .. }));
@@ -393,6 +435,7 @@ mod tests {
             normalized: "张三".as_bytes().to_vec(),
             raw: Zeroizing::new("张三".as_bytes().to_vec()),
             json_number_literal: false,
+            sealed: false,
         };
         // 同值两个 token（人为不同后缀派生路径）在映射唯一性上允许
         let mut e2 = e.clone();
