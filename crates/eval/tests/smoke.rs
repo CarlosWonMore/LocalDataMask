@@ -1,7 +1,9 @@
 //! E1–E12 评测运行器验收测试（先于实现编写，RED 证据见 tasks.md 实施记录）。
 //!
-//! 全部测试使用 `std::env::temp_dir()` + 进程内唯一后缀造临时目录，
-//! 不引入 tempfile，也不向仓库写入任何数据。
+//! 全部测试在 `CARGO_TARGET_TMPDIR`（cargo 为集成测试准备的 target 子目录，受 gitignore
+//! 覆盖）+ 进程内唯一后缀下造临时目录，不引入 tempfile，也不向版本库写入任何数据。
+//! 不用 `std::env::temp_dir()`：系统 Temp 在沙箱、只读 `%TEMP%`、CI 容器里可能不可写，
+//! 那会让 12 个测试全部因 `create_dir_all` 权限拒绝而假红，与代码正确性无关。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,10 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 
 fn temp_base(tag: &str) -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ldm-eval-{tag}-{}-{n}", std::process::id()));
+    let root = option_env!("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = root.join(format!("ldm-eval-{tag}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp base");
     dir
