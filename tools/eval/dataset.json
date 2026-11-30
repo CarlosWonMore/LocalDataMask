@@ -28,8 +28,8 @@
     "IP": 5,
     "MRN": 10,
     "NAME": 10,
-    "PASSWORD": 5,
     "PHONE": 40,
+    "SECRET": 5,
     "USERNAME": 5,
     "VISIT_NO": 5
   },

@@ -188,11 +188,11 @@
 {"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g188", "lang": "zh", "text": "账号syn-user-003已创建。"}
 {"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g189", "lang": "zh", "text": "账号syn-user-004已创建。"}
 {"controls": [], "domain": "generic", "gold": [{"end": 18, "start": 6, "type": "USERNAME"}], "id": "g190", "lang": "zh", "text": "账号syn-user-005已创建。"}
-{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g191", "lang": "zh", "text": "口令syn-pw-001需要重置。"}
-{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g192", "lang": "zh", "text": "口令syn-pw-002需要重置。"}
-{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g193", "lang": "zh", "text": "口令syn-pw-003需要重置。"}
-{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g194", "lang": "zh", "text": "口令syn-pw-004需要重置。"}
-{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "PASSWORD"}], "id": "g195", "lang": "zh", "text": "口令syn-pw-005需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "SECRET"}], "id": "g191", "lang": "zh", "text": "口令syn-pw-001需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "SECRET"}], "id": "g192", "lang": "zh", "text": "口令syn-pw-002需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "SECRET"}], "id": "g193", "lang": "zh", "text": "口令syn-pw-003需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "SECRET"}], "id": "g194", "lang": "zh", "text": "口令syn-pw-004需要重置。"}
+{"controls": [], "domain": "generic", "gold": [{"end": 16, "start": 6, "type": "SECRET"}], "id": "g195", "lang": "zh", "text": "口令syn-pw-005需要重置。"}
 {"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g196", "lang": "zh", "text": "就诊号SYN-VISIT-200001已生成。"}
 {"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g197", "lang": "zh", "text": "就诊号SYN-VISIT-200002已生成。"}
 {"controls": [], "domain": "generic", "gold": [{"end": 25, "start": 9, "type": "VISIT_NO"}], "id": "g198", "lang": "zh", "text": "就诊号SYN-VISIT-200003已生成。"}

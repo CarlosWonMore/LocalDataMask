@@ -12,13 +12,14 @@ use serde_json::Value;
 
 use crate::synthetic;
 
-/// 当前检测器产出的、纳入受支持 P/R/F1 的类型。
-pub const SUPPORTED_TYPES: &[&str] = &["PHONE", "IDCARD", "BANKCARD", "EMAIL", "CRED"];
+/// 当前检测器产出的、纳入受支持 P/R/F1 的类型（v2 键名规则新增 SECRET/MRN/VISIT_NO）。
+/// 已知技术债：硬编码清单，应改为从检测器枚举推导（本 change 只同步值、不做重构）。
+pub const SUPPORTED_TYPES: &[&str] = &[
+    "PHONE", "IDCARD", "BANKCARD", "EMAIL", "CRED", "SECRET", "MRN", "VISIT_NO",
+];
 
 /// 评测 Schema 接受、但当前检测器不产出的金标类型。
-pub const UNSUPPORTED_TYPES: &[&str] = &[
-    "NAME", "MRN", "DIAG", "IP", "USERNAME", "PASSWORD", "VISIT_NO",
-];
+pub const UNSUPPORTED_TYPES: &[&str] = &["NAME", "DIAG", "IP", "USERNAME"];
 
 /// 仅允许出现在 controls 的负例类型。
 pub const CONTROL_ONLY_TYPES: &[&str] = &["ORDER_ID", "TIMESTAMP", "LONG_NUMBER"];

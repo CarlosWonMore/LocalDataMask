@@ -13,7 +13,7 @@ M = {
  ("cache-reuse", "历史块前部插入文本"): ("ldm-itest e2e::prefix_inserted_block_must_redetect; ldm-itest mutation::mutation_reusing_old_spans_corrupts_prefixed_text", "通过"),
  ("cache-reuse", "客户端删除中间历史块"): ("ldm-itest e2e_gap::deleted_middle_block_keeps_untouched_later_blocks_reused", "通过"),
  ("cache-reuse", "历史中间发生编辑"): ("ldm-itest e2e::full_request_always_sent_not_delta; e2e_gap::deleted_middle_block...", "通过"),
- ("cache-reuse", "常规模型版本升级"): ("ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks", "通过"),
+ ("cache-reuse", "常规模型版本升级"): ("ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix", "通过"),
  ("cache-reuse", "安全修复升级"): ("ldm-itest e2e::security_fix_upgrade_blocks_stale_hits; mutation::mutation_ignoring_security_flag_serves_stale_cache", "通过"),
  ("cache-reuse", "管理员显式重扫"): ("ldm-itest e2e_gap::admin_rescan_invalidates_cache_with_events; ldm-store reuse::explicit_invalidate_reports_affected_block_count", "通过"),
  ("cache-reuse", "无标头连续请求"): ("ldm-store reuse::request_visibility_is_ephemeral_per_uuid; ldm-itest e2e::no_header_requests_share_no_state", "通过"),
@@ -44,7 +44,7 @@ M = {
  ("evaluation-data", "修改规则以修复漏检"): ("模板调参隔离字段; ldm-itest e2e::security_fix_upgrade(版本链) + ldm-fixtures versions 记录", "通过(治理声明)"),
  # ---- masking-core ----
  ("masking-core", "相同输入重复脱敏"): ("ldm-store vault::deterministic_same_value_same_token; ldm-itest e2e::no_header_requests_share_no_state(逐字节)", "通过"),
- ("masking-core", "配置版本不同"): ("ldm-store reuse::routine_upgrade_keeps_old_hit_security_fix_blocks; ldm-itest mutation::mutation_ignoring_security_flag", "通过"),
+ ("masking-core", "配置版本不同"): ("ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix; ldm-itest mutation::mutation_ignoring_security_flag", "通过"),
  ("masking-core", "已脱敏文本再次进入内核"): ("ldm-store engine::mask_is_idempotent_over_output; ldm-core placeholder::scan_multiple_adjacent(保护区)", "通过"),
  ("masking-core", "占位符与普通敏感值相邻"): ("ldm-itest e2e_gap::adjacent_placeholder_zone_kept_while_new_secret_masked", "通过"),
  ("masking-core", "同值同类型重复出现"): ("ldm-store vault::deterministic + vault_bind_idempotent(单映射)", "通过"),
@@ -132,6 +132,26 @@ M = {
  ("evaluation-data", "合计达标但单一类型回归"): ("ldm-eval tests/smoke.rs::e11_gate_scope_single_type_below_threshold_exits_1", "通过"),
 
  ("protocol-codec", "参数完整后下发可执行帧"): ("ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames", "通过"),
+
+ # ---- add-keyed-context-rules（2026-11-29，键名上下文规则新增 16 场景） ----
+ ("masking-core", "结构化键值"): ("ldm-detector keyed::k1_structured_string; ldm-itest e2e::e1_openai_history_tool_args_secret_masked", "通过"),
+ ("masking-core", "结构化数字值"): ("ldm-detector keyed::k2_structured_number; ldm-itest e2e::e2_anthropic_serialized_args_secret_masked", "通过"),
+ ("masking-core", "中文黏连形态"): ("ldm-detector keyed::k5_zh_adjacent", "通过"),
+ ("masking-core", "空值与无信息字面量"): ("ldm-detector keyed::k10_empty_and_literals", "通过"),
+ ("masking-core", "标签出现在标识符中间"): ("ldm-detector keyed::k6_negative_cases", "通过"),
+ ("masking-core", "文本回填请求秘密"): ("ldm-proxy tools::s2_sealed_placeholder_is_denied_for_any_deny_secrets_setting", "通过"),
+ ("masking-core", "工具参数携带秘密占位符"): ("ldm-itest e2e::e3_client_restore_rejects_secret", "通过"),
+ ("masking-core", "快照与审计不含秘密"): ("ldm-store sealed::s3_snapshot_entries_carry_empty_raw_for_sealed; ldm-itest e2e::e1_openai_history_tool_args_secret_masked(审计断言)", "通过"),
+ ("masking-core", "病历号形似手机号"): ("ldm-detector keyed::k7_mrn_beats_phone", "通过"),
+ # 值形态让渡（实施期裁定，2026-11-30 补入主规格）：容器定跨度，值整体是凭据形态时让类型
+ ("masking-core", "容器内的值整体是凭据形态"): ("ldm-detector keyed::k13_credential_form_wins_typing_inside_container", "通过"),
+ ("masking-core", "已脱敏文本再次进入"): ("ldm-detector keyed::k9_placeholder_protected", "通过"),
+ ("masking-core", "院内编号在工具参数中需要真实值"): ("ldm-itest e2e::mrn_restored_with_pii_policy", "通过"),
+ ("masking-core", "院内编号字段未声明策略"): ("ldm-itest e2e::mrn_undeclared_field_rejected", "通过"),
+ ("masking-core", "从无键名规则的版本升级"): ("ldm-itest e2e::e5_v1_record_rebuilt_under_routine; ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix", "通过"),
+ ("tool-calling", "工具默认值含明文密码"): ("ldm-itest e2e::e4_tool_definition_secret_blocked", "通过"),
+ ("tool-calling", "工具 Schema 只声明字段名"): ("ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks; e2e::e4_tool_definition_secret_blocked(schema-only 不阻断)", "通过"),
+ ("tool-calling", "工具定义含高置信度凭据"): ("ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks", "通过"),
 }
 
 scenarios = json.load(io.open(r'D:\Project\LocalDataMask\docs\scenarios.json', encoding='utf-8'))
@@ -167,5 +187,6 @@ for k, v in summary.items():
     out += f"- {k}: {v}\n"
 out += f"- 总计: {len(scenarios)}\n"
 
-io.open(r'D:\Project\LocalDataMask\docs\traceability.md', 'w', encoding='utf-8').write(out)
+with io.open(r'D:\Project\LocalDataMask\docs\traceability.md', 'w', encoding='utf-8', newline='\n') as f:
+    f.write(out)
 print('written docs/traceability.md rows =', len(rows))

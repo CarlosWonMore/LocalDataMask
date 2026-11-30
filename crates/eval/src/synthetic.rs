@@ -35,7 +35,8 @@ pub fn check(ty: &str, raw: &str) -> bool {
         "VISIT_NO" => visit_no(raw),
         "IP" => ip(raw),
         "USERNAME" => prefixed(raw, "syn-user-"),
-        "PASSWORD" => prefixed(raw, "syn-pw-"),
+        // add-keyed-context-rules：PASSWORD 改名 SECRET；syn-pw- 前缀约定不变
+        "SECRET" => prefixed(raw, "syn-pw-"),
         "DIAG" => DIAG_PHRASES.contains(&raw),
         "ORDER_ID" => sub_digits(raw, "ORD", 8),
         "TIMESTAMP" => raw.len() == 10 && all_digits(raw),
@@ -170,7 +171,9 @@ mod tests {
         assert!(!check("PHONE", "13912345678"));
         assert!(!check("IP", "10.0.0.7"));
         assert!(!check("USERNAME", "realuser"));
-        assert!(!check("PASSWORD", "hunter2"));
+        // PASSWORD 已改名 SECRET：旧名不再属于合成约定，SECRET 只认 syn-pw- 前缀
+        assert!(!check("SECRET", "hunter2"));
+        assert!(!check("PASSWORD", "hunter2"), "改名后旧类型名必须不再注册");
         assert!(!check("NAME", "欧阳娜娜"));
         assert!(!check("DIAG", "患者自述头痛"));
     }

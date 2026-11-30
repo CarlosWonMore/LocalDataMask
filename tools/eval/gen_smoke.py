@@ -271,10 +271,10 @@ def build() -> tuple[list[dict], list[dict]]:
         value = "syn-user-%03d" % (i + 1)
         gold("账号%s已创建。" % value, value, "USERNAME")
 
-    # --- PASSWORD 5 ---
+    # --- SECRET 5（add-keyed-context-rules：PASSWORD 改名 SECRET，syn-pw- 前缀约定不变）---
     for i in range(5):
         value = "syn-pw-%03d" % (i + 1)
-        gold("口令%s需要重置。" % value, value, "PASSWORD")
+        gold("口令%s需要重置。" % value, value, "SECRET")
 
     # --- VISIT_NO 5 ---
     for i in range(5):
