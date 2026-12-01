@@ -32,7 +32,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BIN = os.path.join(ROOT, "target", "debug", "localdatamask-proxy.exe")
 REC = os.path.join(ROOT, "tools", "agent-interop", "recorder.py")
 POLICY = os.path.join(ROOT, "tools", "agent-interop", "policy.tool.json")
-LAUNCHER = r"C:\Users\Carlos\.workbuddy\skills\codebuddy-cli-delegation__skillhub\scripts\codebuddy-cli.js"
+# 启动器路径因机器而异：用环境变量覆盖，默认取技能安装位（本机路径不写死进源码）。
+LAUNCHER = os.environ.get(
+    "CODEBUDDY_LAUNCHER",
+    os.path.join(os.path.expanduser("~"), ".workbuddy", "skills",
+                 "codebuddy-cli-delegation__skillhub", "scripts", "codebuddy-cli.js"),
+)
 OUT = os.path.join(ROOT, "out", "interop.txt")
 PHONE = "13800138000"
 MODEL = "custom-local:interop-echo"
