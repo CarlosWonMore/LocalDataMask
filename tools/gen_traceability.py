@@ -1,7 +1,7 @@
 # 需求 → 测试追踪矩阵生成器
 # 读取 docs/scenarios.json，应用人工映射，输出 docs/traceability.md。
 # 映射不完整（缺条目/空测试列）时退出码非零 —— 对应任务 1.4 的"无空行、无未映射场景"。
-import io, json, sys
+import io, json, os, sys
 sys.stdout.reconfigure(encoding='utf-8')
 
 M = {
@@ -165,7 +165,9 @@ M = {
  ("protocol-codec", "键名命中但值为空"): ("ldm-detector member::m10_empty_and_literals_produce_nothing", "通过"),
 }
 
-scenarios = json.load(io.open(r'D:\Project\LocalDataMask\docs\scenarios.json', encoding='utf-8'))
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STAMP = lambda *p: os.path.join(REPO, *p)
+scenarios = json.load(io.open(STAMP('docs', 'scenarios.json'), encoding='utf-8'))
 missing = [i for i, o in enumerate(scenarios)
            if (o['capability'], o['scenario']) not in M]
 if missing:
@@ -198,6 +200,6 @@ for k, v in summary.items():
     out += f"- {k}: {v}\n"
 out += f"- 总计: {len(scenarios)}\n"
 
-with io.open(r'D:\Project\LocalDataMask\docs\traceability.md', 'w', encoding='utf-8', newline='\n') as f:
+with io.open(STAMP('docs', 'traceability.md'), 'w', encoding='utf-8', newline='\n') as f:
     f.write(out)
 print('written docs/traceability.md rows =', len(rows))
