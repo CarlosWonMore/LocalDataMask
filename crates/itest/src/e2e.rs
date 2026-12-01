@@ -530,8 +530,8 @@ fn security_fix_upgrade_blocks_stale_hits() {
         .unwrap();
     // 模拟修复漏检的安全升级
     h.engine.borrow_mut().cfg.upgrade = UpgradeMode::SecurityFix;
-    // 版本提升（模拟检测器升级；当前版本已是 2，需更高的 3 才构成升级）
-    h.engine.borrow_mut().bump_detector_revision(3);
+    // 版本提升（模拟检测器升级；当前版本已是 3，需比它更高才构成升级）
+    h.engine.borrow_mut().bump_detector_revision(4);
     let c2 = h.open_ctx("c-sec", &hdr, "s2");
     let audit = ldm_core::audit::VecAuditSink::new();
     let _ = h
@@ -1023,6 +1023,43 @@ fn e2_anthropic_serialized_args_secret_masked() {
     assert!(text.contains("toolu_1"), "控制字段被改写: {text}");
 }
 
+/// M20：对象成员形态的端到端闭环——上游零明文、审计不含键与原值。
+#[test]
+fn m20_input_object_member_masked_end_to_end() {
+    let h = Harness::new();
+    let body = r#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"password":"hunter2","account":"a"}}]}]}"#.as_bytes();
+    let mut ctx = h.open_ctx("c-keyed", &[], "m20");
+    ctx.protocol = ldm_codec::protocol::Protocol::Anthropic;
+    let masked = h
+        .engine
+        .borrow_mut()
+        .mask_request(body, &ctx, &ldm_proxy::RegistryHook(&h.registry), &*h.audit)
+        .unwrap();
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(!text.contains("hunter2"), "上游 body 泄露明文: {text}");
+    assert!(
+        text.contains("\"password\":\"[[MASK:SECRET:"),
+        "成员值未在原位置遮蔽: {text}"
+    );
+
+    let audit_text = format!("{:?}", h.audit_events());
+    assert!(
+        h.audit_events()
+            .iter()
+            .any(|e| e.action == ldm_core::audit::AuditAction::Masked
+                && e.entity_type == Some("SECRET")),
+        "Masked 事件缺 SECRET 实体类型: {audit_text}"
+    );
+    assert!(
+        !audit_text.contains("hunter2"),
+        "审计不得携带原值: {audit_text}"
+    );
+    assert!(
+        !audit_text.contains("password"),
+        "审计不得携带成员键: {audit_text}"
+    );
+}
+
 /// E3：客户端执行路径回传 SECRET 占位符——整次调用拒绝（sealed 与字段策略无关）。
 #[test]
 fn e3_client_restore_rejects_secret() {
@@ -1150,11 +1187,12 @@ fn e4_tool_definition_secret_blocked() {
     );
 }
 
-/// E5：v2 是安全修复版本——v1 记录的块在 `UpgradeMode::Routine` 下同样被
-/// `CacheRebuild` 重扫，不复用含明文密码的旧脱敏字节。
+/// E5：安全修复版本链——跨任一安全修复版本的旧记录在 `UpgradeMode::Routine` 下
+/// 同样被 `CacheRebuild` 重扫，不复用含明文的旧脱敏字节。
+/// v2（键名文本规则）与 v3（对象成员形态）都在 `SECURITY_FIX_RELEASES` 内。
 #[test]
 fn e5_v1_record_rebuilt_under_routine() {
-    assert_eq!(ldm_detector::DETECTOR_VERSION, 2);
+    assert_eq!(ldm_detector::DETECTOR_VERSION, 3);
     let h = Harness::with_trusted_session_header();
     h.engine.borrow_mut().cfg.upgrade = UpgradeMode::Routine;
     let body = r#"{"model":"syn-mini","messages":[{"role":"user","content":"账号 a 密码=hunter2 需要登记"}]}"#
@@ -1174,8 +1212,8 @@ fn e5_v1_record_rebuilt_under_routine() {
             &ldm_core::audit::VecAuditSink::new(),
         )
         .unwrap();
-    // 回到当前版本 2（常规升级模式不变）
-    h.engine.borrow_mut().bump_detector_revision(2);
+    // 回到当前版本（常规升级模式不变）
+    h.engine.borrow_mut().bump_detector_revision(3);
 
     let c2 = h.open_ctx("c-keyed", &hdr, "k-e5-r2");
     let audit = ldm_core::audit::VecAuditSink::new();
@@ -1191,6 +1229,38 @@ fn e5_v1_record_rebuilt_under_routine() {
     assert!(
         !acts.contains(&ldm_core::audit::AuditAction::CacheHit),
         "不得复用 v1 脱敏结果: {acts:?}"
+    );
+
+    // v2 -> v3：v2 记录对对象成员形态无感知，同样不得复用。
+    // 用独立会话域，避免与上面的 v1/v3 记录在同一个复用域里互相覆盖。
+    let hdr2 = vec![("x-session-id".to_string(), "k-e5b".to_string())];
+    h.engine.borrow_mut().bump_detector_revision(2);
+    let c3 = h.open_ctx("c-keyed", &hdr2, "k-e5-r3");
+    let _ = h
+        .engine
+        .borrow_mut()
+        .mask_request(
+            body,
+            &c3,
+            &ldm_proxy::RegistryHook(&h.registry),
+            &ldm_core::audit::VecAuditSink::new(),
+        )
+        .unwrap();
+    h.engine.borrow_mut().bump_detector_revision(3);
+    let c4 = h.open_ctx("c-keyed", &hdr2, "k-e5-r4");
+    let audit2 = ldm_core::audit::VecAuditSink::new();
+    h.engine
+        .borrow_mut()
+        .mask_request(body, &c4, &ldm_proxy::RegistryHook(&h.registry), &audit2)
+        .unwrap();
+    let acts2: Vec<_> = audit2.snapshot().iter().map(|e| e.action).collect();
+    assert!(
+        acts2.contains(&ldm_core::audit::AuditAction::CacheRebuild),
+        "v2 记录跨越安全修复版本必须重扫: {acts2:?}"
+    );
+    assert!(
+        !acts2.contains(&ldm_core::audit::AuditAction::CacheHit),
+        "不得复用 v2 脱敏结果: {acts2:?}"
     );
 }
 

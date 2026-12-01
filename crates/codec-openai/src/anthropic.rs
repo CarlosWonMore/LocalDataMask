@@ -110,6 +110,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                                         "",
                                         &format!("{location}.input"),
                                         role,
+                                        None,
                                         &mut out,
                                     );
                                 }
@@ -141,6 +142,16 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                                             }
                                         }
                                     }
+                                    // 防御性覆盖（design D5）：规范不允许 content 是对象，
+                                    // 但静默丢弃会让不合规形状成为完整漏检通道。按成员提取处理。
+                                    NodeKind::Object => collect_input_leaves(
+                                        c,
+                                        "",
+                                        &format!("{location}.content"),
+                                        role,
+                                        None,
+                                        &mut out,
+                                    ),
                                     _ => {}
                                 }
                             }
@@ -153,6 +164,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                                     decoded: "",
                                     node: part,
                                     number_literal: false,
+                                    member_key: None,
                                 });
                             }
                             _ => {}
@@ -337,6 +349,18 @@ fn block<'a>(
     node: &'a Node<'a>,
     number_literal: bool,
 ) -> WireBlock<'a> {
+    block_member(kind, role, location, node, number_literal, None)
+}
+
+/// 带成员键的块构造：对象成员的键作为上下文随块传递（design D1）。
+fn block_member<'a>(
+    kind: BlockKind,
+    role: Option<&'a str>,
+    location: impl Into<String>,
+    node: &'a Node<'a>,
+    number_literal: bool,
+    member_key: Option<&'a str>,
+) -> WireBlock<'a> {
     WireBlock {
         kind,
         role,
@@ -344,6 +368,7 @@ fn block<'a>(
         decoded: &node.decoded,
         node,
         number_literal,
+        member_key,
     }
 }
 
@@ -353,29 +378,46 @@ fn collect_input_leaves<'a>(
     path: &str,
     base: &str,
     role: Option<&'a str>,
+    member_key: Option<&'a str>,
     out: &mut Vec<WireBlock<'a>>,
 ) {
+    // 下标段（以 '[' 开头）直接拼接，不加点：`input[0]` 而不是 `input.[0]`。
     let location = if path.is_empty() {
         base.to_string()
+    } else if path.starts_with('[') {
+        format!("{base}{path}")
     } else {
         format!("{base}.{path}")
     };
     match node.kind {
-        NodeKind::Str => out.push(block(BlockKind::ToolCallArgs, role, location, node, false)),
-        NodeKind::Number => out.push(block(BlockKind::ToolCallArgs, role, location, node, true)),
+        NodeKind::Str => out.push(block_member(
+            BlockKind::ToolCallArgs,
+            role,
+            location,
+            node,
+            false,
+            member_key,
+        )),
+        NodeKind::Number => out.push(block_member(
+            BlockKind::ToolCallArgs,
+            role,
+            location,
+            node,
+            true,
+            member_key,
+        )),
         NodeKind::Object => {
-            for m in &node.members {
-                let child = if path.is_empty() {
-                    m.key.to_string()
-                } else {
-                    format!("{path}.{}", m.key)
-                };
-                collect_input_leaves(&m.value, &child, base, role, out);
+            for (i, m) in node.members.iter().enumerate() {
+                // 定位别名只用下标，绝不拼成员键：键可能是敏感值（如键本身是手机号），
+                // 而 location 会进审计事件，审计契约要求「仅含下标、不含内容」。
+                let child = format!("{path}[{i}]");
+                // 成员键只取直接键：嵌套路径不参与键名匹配（与文本形态语义一致）
+                collect_input_leaves(&m.value, &child, base, role, Some(m.key), out);
             }
         }
         NodeKind::Array => {
             for (i, item) in node.items.iter().enumerate() {
-                collect_input_leaves(item, &format!("{path}[{i}]"), base, role, out);
+                collect_input_leaves(item, &format!("{path}[{i}]"), base, role, member_key, out);
             }
         }
         _ => {}

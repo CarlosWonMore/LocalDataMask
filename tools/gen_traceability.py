@@ -152,6 +152,17 @@ M = {
  ("tool-calling", "工具默认值含明文密码"): ("ldm-itest e2e::e4_tool_definition_secret_blocked", "通过"),
  ("tool-calling", "工具 Schema 只声明字段名"): ("ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks; e2e::e4_tool_definition_secret_blocked(schema-only 不阻断)", "通过"),
  ("tool-calling", "工具定义含高置信度凭据"): ("ldm-itest e2e_gap::tool_definitions_are_byte_preserved_and_credential_gate_blocks", "通过"),
+ # ---- add-anthropic-input-object-keyed-rules（2026-12-01，对象成员形态 10 场景） ----
+ ("cache-reuse", "相同值位于不同成员键"): ("ldm-store reuse::identity_distinguishes_member_key; reuse::member_key_blocks_cross_key_reuse", "通过"),
+ ("masking-core", "已知边界的对象成员命中键名"): ("ldm-detector member::m1_key_hit_masks_whole_value", "通过"),
+ ("masking-core", "已知边界的成员键未命中但有值形态"): ("ldm-detector member::m2_key_miss_but_value_has_form", "通过"),
+ ("masking-core", "键名清单与文本形态同源"): ("ldm-detector member::m4_normalization_shared_with_text_form", "通过"),
+ ("masking-core", "对象成员的数值密码"): ("ldm-detector member::m6_number_value_masked_caller_marks_literal; ldm-itest anthropic::m15_number_member_stays_valid_json", "通过"),
+ ("protocol-codec", "对象成员的键名上下文参与判定"): ("ldm-itest anthropic::m11_input_object_member_key_masks_value; e2e::m20_input_object_member_masked_end_to_end", "通过"),
+ ("protocol-codec", "对象成员键未命名单"): ("ldm-itest anthropic::m12_input_object_member_key_not_in_list_untouched", "通过"),
+ ("protocol-codec", "键本身形似敏感值不被遮蔽"): ("ldm-itest anthropic::m13_input_object_key_is_not_data", "通过"),
+ ("protocol-codec", "敏感形态的成员键不进审计"): ("ldm-itest member_audit::m21_pii_shaped_member_key_never_reaches_audit", "通过"),
+ ("protocol-codec", "键名命中但值为空"): ("ldm-detector member::m10_empty_and_literals_produce_nothing", "通过"),
 }
 
 scenarios = json.load(io.open(r'D:\Project\LocalDataMask\docs\scenarios.json', encoding='utf-8'))

@@ -1,6 +1,8 @@
 //! L0 固定规则检测器（design 2.2 / tasks 2.2）：
 //! 身份证、手机号、银行卡、邮箱、高置信度凭据，以及键名上下文规则（v2 起，
 //! design §2：`"password": "x"`、`password=x`、`口令x` 按标签整值遮蔽）。
+//! v3 起支持结构化成员入口 `detect_member`：调用方已知值边界并给出成员键时，
+//! 键作为上下文参与判定（Anthropic `tool_use.input` 的对象成员形态）。
 //! 检测输入是归一化文本（全角/零宽/连接符已折叠），输出实体跨度映射回原文。
 //! 保护区（既有占位符）内部不检测；数值字面量上下文标记 NumberCoerce。
 //!
@@ -11,16 +13,16 @@ use ldm_core::normalize::NormalizedView;
 use ldm_core::placeholder::find_placeholders;
 
 /// 规则集版本；`DETECTOR_SECURITY_FIXES` 声明某版本修复的漏检（安全升级判据）。
-pub const DETECTOR_VERSION: u32 = 2;
+pub const DETECTOR_VERSION: u32 = 3;
 /// 策略版本：回填权限、阻断规则等。
 pub const POLICY_VERSION: u32 = 1;
 /// 修复了 L0 漏检的版本号集合：升级跨越这些版本时必须强制重扫。
-pub const SECURITY_FIX_RELEASES: &[u32] = &[2];
+pub const SECURITY_FIX_RELEASES: &[u32] = &[2, 3];
 
 /// 规则内容校验和（顺序敏感），进入内容身份之外的诊断信息。
 pub fn rules_checksum() -> u64 {
     ldm_core::base32::fnv1a64(
-        b"idcard:gb11643|phone:prrc|bankcard:luhn13-19|email:rfk|cred:sk,gh,aws,jwt,pem|keyed:secret,mrn,visitno",
+        b"idcard:gb11643|phone:prrc|bankcard:luhn13-19|email:rfk|cred:sk,gh,aws,jwt,pem|keyed:secret,mrn,visitno|keyed-member:object-member-context",
     )
 }
 
@@ -483,6 +485,48 @@ fn is_json_number_literal(text: &[u8], start: usize, end: usize) -> bool {
         .find(|c| !c.is_ascii_whitespace());
     let after = text[end..].iter().find(|c| !c.is_ascii_whitespace());
     matches!(before, Some(b':')) && matches!(after, Some(b',') | Some(b'}'))
+}
+
+/// 结构化成员入口（add-anthropic-input-object-keyed-rules，design D2）：调用方已知值边界并给出成员键。
+///
+/// 四分支，顺序即优先级：
+/// 1. `key` 为 `None`：不是对象成员，委托 `detect()`（其余块形态逐字节不变）；
+/// 2. 值已是合法占位符：返回空（幂等——占位符标签词本身在键名清单内，不短路会自匹配）；
+/// 3. 归一化后的键命中清单：整值一个实体，跨度 = 整个值，类型经凭据形态让渡；
+/// 4. 未命中：退回 `detect()` 按值形态规则检测。
+///
+/// 键只用于匹配，不进跨度、不进检测文本、不进 token 派生输入。
+pub fn detect_member(
+    view: &NormalizedView,
+    key: Option<&str>,
+    opts: &DetectOptions,
+) -> Vec<Entity> {
+    let Some(key) = key else {
+        return detect(view, opts);
+    };
+    let text = view.as_str();
+    if text.is_empty() || !find_placeholders(text).is_empty() {
+        return Vec::new();
+    }
+    let Some(kind) = keyed_kind(&normalize_key_label(key)) else {
+        return detect(view, opts);
+    };
+    // 无信息字面量与空串：与文本形态同判据，不产出实体、不改写
+    if matches!(text, "" | "true" | "false" | "null") {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    // 数值字面量标记由调用方按块的 JSON 节点类型给出（pipeline 的 number_block）。
+    // 检测器只看到孤立的值文本，无法也不应臆测它是否来自数字节点。
+    vec![Entity {
+        kind: classify_keyed_value(kind, bytes, 0, bytes.len()),
+        decoded_start: 0,
+        decoded_end: bytes.len(),
+        normalized: normalize_entity_value(kind, bytes),
+        raw: bytes.to_vec(),
+        from_number_literal: false,
+        detector_revision: DETECTOR_VERSION,
+    }]
 }
 
 /// 主匹配函数：按位置尝试所有规则，取最具体命中（凭据 > 手机号(+E.164) > 身份证 > 银行卡 > 邮箱）。
@@ -1333,5 +1377,134 @@ mod keyed {
         );
         assert_eq!(hits.len(), 1, "got {hits:?}");
         assert_eq!(hits[0].0, EntityType::Secret);
+    }
+}
+
+/// 结构化成员入口（add-anthropic-input-object-keyed-rules）：调用方已知值边界并给出成员键。
+/// 覆盖 masking-core「结构化成员的键名识别」与「结构化成员的对象成员值类型恢复」。
+#[cfg(test)]
+mod member {
+    use super::*;
+
+    /// (类型, 原文值, 归一化值, 起点, 终点, 数字字面量标记)
+    type Hit = (EntityType, String, String, usize, usize, bool);
+
+    fn run(key: Option<&str>, value: &str) -> Vec<Hit> {
+        let view = NormalizedView::build(value);
+        detect_member(&view, key, &DetectOptions::default())
+            .into_iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    String::from_utf8_lossy(&e.raw).into_owned(),
+                    String::from_utf8_lossy(&e.normalized).into_owned(),
+                    e.decoded_start,
+                    e.decoded_end,
+                    e.from_number_literal,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn m1_key_hit_masks_whole_value() {
+        let hits = run(Some("password"), "hunter2");
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Secret);
+        assert_eq!(hits[0].1, "hunter2");
+        assert_eq!((hits[0].3, hits[0].4), (0, "hunter2".len()));
+        assert!(!hits[0].5, "字符串成员不是数值字面量");
+    }
+
+    #[test]
+    fn m2_key_miss_but_value_has_form() {
+        let hits = run(Some("receiver_phone"), "13800000001");
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Phone);
+    }
+
+    #[test]
+    fn m3_key_miss_and_value_shapeless() {
+        let hits = run(Some("note"), "hello");
+        assert!(hits.is_empty(), "got {hits:?}");
+    }
+
+    #[test]
+    fn m4_normalization_shared_with_text_form() {
+        for key in ["api_key", "apiKey", "API-KEY", "api key"] {
+            let hits = run(Some(key), "syn-secret-001");
+            assert_eq!(hits.len(), 1, "key={key} got {hits:?}");
+            assert_eq!(hits[0].0, EntityType::Secret, "key={key}");
+        }
+    }
+
+    #[test]
+    fn m5_placeholder_is_idempotent() {
+        let hits = run(Some("password"), "[[MASK:SECRET:AAAAAAAA]]");
+        assert!(hits.is_empty(), "占位符内部不得再产出实体，got {hits:?}");
+    }
+
+    #[test]
+    fn m6_number_value_masked_caller_marks_literal() {
+        // 检测器只看孤立的值文本，无法判断是否来自 JSON 数字节点：
+        // from_number_literal 由调用方按块类型给出（pipeline 的 number_block），与 detect() 同口径。
+        let hits = run(Some("password"), "123456");
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Secret);
+        assert_eq!(hits[0].1, "123456");
+        assert!(
+            !hits[0].5,
+            "检测器不得臆测数值字面量；该标记由 pipeline 依据 NodeKind::Number 设置"
+        );
+    }
+
+    #[test]
+    fn m7_credential_form_wins_typing() {
+        let hits = run(Some("令牌"), "ghp_SYNTH000000000000001");
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].0, EntityType::Credential);
+        assert_eq!(
+            (hits[0].3, hits[0].4),
+            (0, "ghp_SYNTH000000000000001".len())
+        );
+    }
+
+    #[test]
+    fn m8_value_with_spaces_is_masked_whole() {
+        // 已知边界路径不受文本形态值字符集约束：含空格的密码必须整段遮蔽
+        let hits = run(Some("password"), "my pass word");
+        assert_eq!(hits.len(), 1, "got {hits:?}");
+        assert_eq!(hits[0].1, "my pass word");
+        assert_eq!((hits[0].3, hits[0].4), (0, "my pass word".len()));
+    }
+
+    #[test]
+    fn m9_none_key_matches_plain_detect() {
+        for text in [
+            "联系 13800000001 谢谢",
+            r#"{"password":"hunter2"}"#,
+            "plain",
+        ] {
+            let view = NormalizedView::build(text);
+            let via_member = detect_member(&view, None, &DetectOptions::default());
+            let via_detect = detect(&view, &DetectOptions::default());
+            assert_eq!(via_member, via_detect, "text={text} 必须与 detect 逐项相同");
+        }
+    }
+
+    #[test]
+    fn m10_empty_and_literals_produce_nothing() {
+        for (key, value) in [
+            ("password", ""),
+            ("password", "null"),
+            ("password", "true"),
+            ("password", "false"),
+        ] {
+            let hits = run(Some(key), value);
+            assert!(
+                hits.is_empty(),
+                "key={key} value={value} 不应命中，got {hits:?}"
+            );
+        }
     }
 }

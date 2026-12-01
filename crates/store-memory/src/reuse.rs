@@ -76,6 +76,7 @@ pub fn content_identity(
     visibility: &VaultVisibility,
     kind: BlockKind,
     role: Option<&str>,
+    member_key: Option<&str>,
     raw: &[u8],
 ) -> String {
     let mut input = Vec::with_capacity(64 + raw.len());
@@ -94,6 +95,13 @@ pub fn content_identity(
     });
     if let Some(r) = role {
         input.extend_from_slice(r.as_bytes());
+    }
+    // 成员键并入身份：否则同对象内值相同的两个成员会互相复用，
+    // 键名命中结果被另一成员的旧记录绕过（安全缺陷，不只是正确性）。
+    // 无成员键时不写任何分隔符，身份与 v2 逐字节一致，既有记录仍可命中。
+    if let Some(k) = member_key {
+        input.push(0x1f);
+        input.extend_from_slice(k.as_bytes());
     }
     input.extend_from_slice(raw);
     hex(&keys.mac(INFO_CONTENT_ID, &input))
@@ -128,12 +136,13 @@ impl ReuseStore {
         visibility: &VaultVisibility,
         kind: BlockKind,
         role: Option<&str>,
+        member_key: Option<&str>,
         raw: &[u8],
         current: &DetectorVersions,
         mode: UpgradeMode,
         prefix_generation: u64,
     ) -> ReuseDecision {
-        let identity = content_identity(keys, visibility, kind, role, raw);
+        let identity = content_identity(keys, visibility, kind, role, member_key, raw);
         let Some(domain) = self.per_visibility.get(&visible_key(visibility)) else {
             return ReuseDecision::Recheck {
                 reason: "first-seen-domain",
@@ -196,12 +205,13 @@ impl ReuseStore {
         visibility: &VaultVisibility,
         kind: BlockKind,
         role: Option<&str>,
+        member_key: Option<&str>,
         raw: &[u8],
         masked_raw_bytes: Vec<u8>,
         versions: DetectorVersions,
         prefix_generation: u64,
     ) {
-        let identity = content_identity(keys, visibility, kind, role, raw);
+        let identity = content_identity(keys, visibility, kind, role, member_key, raw);
         self.per_visibility
             .entry(visible_key(visibility))
             .or_default()
@@ -272,20 +282,96 @@ mod tests {
     }
 
     #[test]
+    fn identity_distinguishes_member_key() {
+        // cache-reuse「相同值位于不同成员键」：值字节完全相同、键不同 → 不得同身份
+        let k = KeyRing::new(b"unit");
+        let vis = VaultVisibility::Trusted(session("s1"));
+        let pw = content_identity(
+            &k,
+            &vis,
+            BlockKind::ToolCallArgs,
+            Some("user"),
+            Some("password"),
+            b"x",
+        );
+        let note = content_identity(
+            &k,
+            &vis,
+            BlockKind::ToolCallArgs,
+            Some("user"),
+            Some("note"),
+            b"x",
+        );
+        assert_ne!(pw, note, "键不同的成员不得共享内容身份");
+
+        // member_key 为 None 时身份必须与 v2 逐字节一致，否则既有记录整体失效。
+        // 该常量由 v2 实现实跑得出（KeyRing::new(b"unit") + TrustedSession{s1} + ToolCallArgs/user/"x"）。
+        let none_key =
+            content_identity(&k, &vis, BlockKind::ToolCallArgs, Some("user"), None, b"x");
+        assert_eq!(
+            none_key, "c91d3b7f5b923364bb859eb725b6f7fa26d85164a5fe2b952027487f4258763e",
+            "无成员键时身份必须与 v2 逐字节一致"
+        );
+    }
+
+    #[test]
+    fn member_key_blocks_cross_key_reuse() {
+        // 负对照：note 成员先登记后，password 成员不得命中其记录（否则规则被复用绕过）
+        let k = KeyRing::new(b"unit");
+        let vis = VaultVisibility::Trusted(session("s"));
+        let mut store = ReuseStore::new();
+        let cur = versions(3);
+        store.record(
+            &k,
+            &vis,
+            BlockKind::ToolCallArgs,
+            Some("user"),
+            Some("note"),
+            b"x",
+            b"x".to_vec(),
+            cur,
+            0,
+        );
+        let decision = store.check(
+            &k,
+            &vis,
+            BlockKind::ToolCallArgs,
+            Some("user"),
+            Some("password"),
+            b"x",
+            &cur,
+            UpgradeMode::Routine,
+            0,
+        );
+        assert!(
+            !matches!(decision, ReuseDecision::Hit { .. }),
+            "键不同的成员命中了复用记录：{decision:?}"
+        );
+    }
+
+    #[test]
     fn identity_differs_by_role_kind_domain_and_bytes() {
         let k = KeyRing::new(b"unit");
         let vis = VaultVisibility::Trusted(session("s1"));
-        let a = content_identity(&k, &vis, BlockKind::Text, Some("user"), b"hello");
-        let b = content_identity(&k, &vis, BlockKind::Text, Some("assistant"), b"hello");
-        let c = content_identity(&k, &vis, BlockKind::ToolResult, Some("user"), b"hello");
+        let a = content_identity(&k, &vis, BlockKind::Text, Some("user"), None, b"hello");
+        let b = content_identity(&k, &vis, BlockKind::Text, Some("assistant"), None, b"hello");
+        let c = content_identity(
+            &k,
+            &vis,
+            BlockKind::ToolResult,
+            Some("user"),
+            None,
+            b"hello",
+        );
         let d = content_identity(
             &k,
             &VaultVisibility::Trusted(session("s2")),
             BlockKind::Text,
             Some("user"),
+            None,
             b"hello",
         );
-        let e = content_identity(&k, &vis, BlockKind::Text, Some("user"), b"hello!");
+        let e = content_identity(&k, &vis, BlockKind::Text, Some("user"), None, b"hello!");
         let all = [a.clone(), b, c, d, e];
         for i in 0..all.len() {
             for j in i + 1..all.len() {
@@ -304,6 +390,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"old text",
             b"[[MASK]]".to_vec(),
             versions(1),
@@ -314,6 +401,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"old text",
             &versions(1),
             UpgradeMode::Routine,
@@ -327,6 +415,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             &prefix_inserted,
             &versions(1),
             UpgradeMode::Routine,
@@ -349,6 +438,7 @@ mod tests {
             &v1,
             BlockKind::Text,
             Some("user"),
+            None,
             b"same",
             b"masked-1".to_vec(),
             versions(1),
@@ -359,6 +449,7 @@ mod tests {
             &v2,
             BlockKind::Text,
             Some("user"),
+            None,
             b"same",
             &versions(1),
             UpgradeMode::Routine,
@@ -381,6 +472,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             b"masked".to_vec(),
             versions(1),
@@ -391,6 +483,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             &versions(2),
             UpgradeMode::Routine,
@@ -405,6 +498,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             &versions(2),
             UpgradeMode::SecurityFix,
@@ -419,6 +513,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             &versions(2),
             UpgradeMode::ForcedRescan,
@@ -426,15 +521,17 @@ mod tests {
         );
         assert!(matches!(f, ReuseDecision::Blocked { .. }));
 
-        // 未跨越安全修复版本的升级（v2 -> v3，3 不在修复清单）：常规升级保留未变块
+        // 未跨越安全修复版本的升级（v3 -> v4，4 不在修复清单；3 因对象成员形态已计入）：
+        // 常规升级保留未变块
         store.record(
             &k,
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body2",
             b"masked2".to_vec(),
-            versions(2),
+            versions(3),
             0,
         );
         let r2 = store.check(
@@ -442,8 +539,9 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body2",
-            &versions(3),
+            &versions(4),
             UpgradeMode::Routine,
             0,
         );
@@ -460,12 +558,20 @@ mod tests {
         // cache-reuse §原始 JSON 使用不同转义：解码同一文本，线上转义不同 -> 身份不同
         let k = KeyRing::new(b"unit");
         let vis = VaultVisibility::Trusted(session("esc"));
-        let a = content_identity(&k, &vis, BlockKind::Text, Some("user"), b"he said \"hi\"");
+        let a = content_identity(
+            &k,
+            &vis,
+            BlockKind::Text,
+            Some("user"),
+            None,
+            b"he said \"hi\"",
+        );
         let b = content_identity(
             &k,
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"he said \\u0022hi\\u0022",
         );
         assert_ne!(a, b);
@@ -481,6 +587,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"b1",
             b"m1".to_vec(),
             versions(1),
@@ -491,6 +598,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"b2",
             b"m2".to_vec(),
             versions(1),
@@ -503,6 +611,7 @@ mod tests {
             &vis,
             BlockKind::Text,
             Some("user"),
+            None,
             b"b1",
             &versions(1),
             UpgradeMode::ForcedRescan,
@@ -525,6 +634,7 @@ mod tests {
             &v1,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             b"masked".to_vec(),
             versions(1),
@@ -535,6 +645,7 @@ mod tests {
             &v2,
             BlockKind::Text,
             Some("user"),
+            None,
             b"body",
             &versions(1),
             UpgradeMode::Routine,

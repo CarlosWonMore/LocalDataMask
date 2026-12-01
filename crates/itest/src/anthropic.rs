@@ -74,7 +74,84 @@ fn a1_system_text_masked() {
     );
 }
 
-// ---------------- A2 ----------------
+// ---------------- M11–M16：对象成员形态（add-anthropic-input-object-keyed-rules） ----------------
+
+/// 对象成员形态：键与值是分离的 JSON 节点，键名上下文必须参与判定。
+#[test]
+fn m11_input_object_member_key_masks_value() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m11");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"password":"hunter2","account":"a"}}]}]}"#;
+    let text = String::from_utf8_lossy(&mask(&h, &ctx, body)).into_owned();
+    assert!(!text.contains("hunter2"), "上游 body 泄露明文: {text}");
+    assert!(
+        text.contains("\"password\":\"[[MASK:SECRET:"),
+        "值未在原位置被遮蔽: {text}"
+    );
+    // 键名与对象其余字节不变
+    assert!(text.contains("\"account\":\"a\""), "其它成员被改写: {text}");
+    assert!(text.contains("\"toolu_1\""), "控制字段被改写: {text}");
+}
+
+#[test]
+fn m12_input_object_member_key_not_in_list_untouched() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m12");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"note":"hunter2"}}]}]}"#;
+    let masked = mask(&h, &ctx, body);
+    assert_eq!(
+        String::from_utf8_lossy(&masked),
+        String::from_utf8_lossy(body),
+        "键未命中且值无敏感形态时不得改写"
+    );
+}
+
+#[test]
+fn m13_input_object_key_is_not_data() {
+    // 键本身形似手机号：键不是数据，不得被遮蔽或改写
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m13");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"13800000001":"note"}}]}]}"#;
+    let masked = mask(&h, &ctx, body);
+    assert_eq!(
+        String::from_utf8_lossy(&masked),
+        String::from_utf8_lossy(body),
+        "键被当作数据改写: {}",
+        String::from_utf8_lossy(&masked)
+    );
+}
+
+#[test]
+fn m14_nested_input_object_member_masked() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m14");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"payload":{"password":"hunter2"}}}]}]}"#;
+    let text = String::from_utf8_lossy(&mask(&h, &ctx, body)).into_owned();
+    assert!(!text.contains("hunter2"), "嵌套成员泄露: {text}");
+    assert!(text.contains("[[MASK:SECRET:"), "嵌套成员未遮蔽: {text}");
+}
+
+#[test]
+fn m15_number_member_stays_valid_json() {
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m15");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_use","id":"toolu_1","name":"crm.push","input":{"password":123456}}]}]}"#;
+    let masked = mask(&h, &ctx, body);
+    let text = String::from_utf8_lossy(&masked).into_owned();
+    assert!(!text.contains("123456"), "数值成员泄露: {text}");
+    let parsed: serde_json::Value = serde_json::from_slice(&masked).expect("非法 JSON");
+    assert!(parsed.is_object(), "整体结构被破坏: {text}");
+}
+
+#[test]
+fn m16_malformed_tool_result_object_is_not_a_leak_channel() {
+    // Anthropic 规范不允许 tool_result.content 为对象；不合规形状也不得成为漏检通道
+    let h = Harness::new();
+    let ctx = anthropic_ctx(&h, "m16");
+    let body = br#"{"model":"claude-synthetic","max_tokens":64,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":{"password":"hunter2"}}]}]}"#;
+    let text = String::from_utf8_lossy(&mask(&h, &ctx, body)).into_owned();
+    assert!(!text.contains("hunter2"), "不合规形状成为漏检通道: {text}");
+}
 
 #[test]
 fn a2_tool_use_input_string_and_number_leaves_masked() {

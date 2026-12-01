@@ -11,6 +11,11 @@
  },
  {
   "capability": "cache-reuse",
+  "requirement": "Content block 内容身份",
+  "scenario": "相同值位于不同成员键"
+ },
+ {
+  "capability": "cache-reuse",
   "requirement": "精确匹配后复用已脱敏字节",
   "scenario": "未变化的历史块"
  },
@@ -435,6 +440,26 @@
   "scenario": "从无键名规则的版本升级"
  },
  {
+  "capability": "masking-core",
+  "requirement": "结构化成员的键名识别",
+  "scenario": "已知边界的对象成员命中键名"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "结构化成员的键名识别",
+  "scenario": "已知边界的成员键未命中但有值形态"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "结构化成员的键名识别",
+  "scenario": "键名清单与文本形态同源"
+ },
+ {
+  "capability": "masking-core",
+  "requirement": "结构化成员的对象成员值类型恢复",
+  "scenario": "对象成员的数值密码"
+ },
+ {
   "capability": "protocol-codec",
   "requirement": "协议按路径分派",
   "scenario": "OpenAI 请求走 OpenAI 路径"
@@ -458,6 +483,16 @@
   "capability": "protocol-codec",
   "requirement": "Anthropic 请求脱敏",
   "scenario": "工具参数对象中的敏感值被脱敏"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 请求脱敏",
+  "scenario": "对象成员的键名上下文参与判定"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "Anthropic 请求脱敏",
+  "scenario": "对象成员键未命名单"
  },
  {
   "capability": "protocol-codec",
@@ -493,6 +528,21 @@
   "capability": "protocol-codec",
   "requirement": "Anthropic 流式回填",
   "scenario": "参数完整后下发可执行帧"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "对象成员块的边界与键不作为数据",
+  "scenario": "键本身形似敏感值不被遮蔽"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "对象成员块的边界与键不作为数据",
+  "scenario": "敏感形态的成员键不进审计"
+ },
+ {
+  "capability": "protocol-codec",
+  "requirement": "对象成员块的边界与键不作为数据",
+  "scenario": "键名命中但值为空"
  },
  {
   "capability": "session-isolation",

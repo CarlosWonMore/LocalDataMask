@@ -267,6 +267,7 @@ impl Engine {
                     &ctx.vault,
                     block.kind,
                     block.role,
+                    block.member_key,
                     raw_content,
                     &cur,
                     cfg.upgrade,
@@ -329,7 +330,8 @@ impl Engine {
             let det_opts = ldm_detector::DetectOptions {
                 number_literal_context: matches!(block.kind, BlockKind::ToolCallArgs),
             };
-            let entities = ldm_detector::detect(&view, &det_opts);
+            // 成员键（对象成员块才有）作为上下文参与键名判定：键不进检测文本、不进跨度。
+            let entities = ldm_detector::detect_member(&view, block.member_key, &det_opts);
 
             let mut items = Vec::new();
             let mut cur_end = 0usize;
@@ -402,6 +404,7 @@ impl Engine {
                     &ctx.vault,
                     block.kind,
                     block.role,
+                    block.member_key,
                     body,
                     node,
                     &mp,
@@ -493,6 +496,7 @@ trait ReuseRecordExt {
         visibility: &VaultVisibility,
         kind: BlockKind,
         role: Option<&str>,
+        member_key: Option<&str>,
         body: &[u8],
         node: &ldm_codec::json_span::Node<'_>,
         decoded_patches: &[ldm_store::engine::MaskPatch],
@@ -509,6 +513,7 @@ impl ReuseRecordExt for ReuseStore {
         visibility: &VaultVisibility,
         kind: BlockKind,
         role: Option<&str>,
+        member_key: Option<&str>,
         body: &[u8],
         node: &ldm_codec::json_span::Node<'_>,
         decoded_patches: &[ldm_store::engine::MaskPatch],
@@ -535,6 +540,7 @@ impl ReuseRecordExt for ReuseStore {
                 visibility,
                 kind,
                 role,
+                member_key,
                 raw_inner,
                 masked,
                 versions,

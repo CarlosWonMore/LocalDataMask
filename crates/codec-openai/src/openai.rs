@@ -22,6 +22,9 @@ pub struct WireBlock<'a> {
     pub node: &'a Node<'a>,
     /// 是否来自 JSON 数字字面量（数值恢复标记），仅 tool args 内有意义
     pub number_literal: bool,
+    /// 结构化成员的键（仅对象成员块填写）。键只作上下文，不进检测文本、不进跨度、
+    /// 不进审计；进入复用身份哈希是必要的（否则键不同的两个成员会互相复用）。
+    pub member_key: Option<&'a str>,
 }
 
 /// 提取请求中的可处理内容块。
@@ -53,6 +56,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                         decoded: &content.decoded,
                         node: content,
                         number_literal: false,
+                        member_key: None,
                     });
                 }
                 NodeKind::Array => {
@@ -67,6 +71,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                                     decoded: &t.decoded,
                                     node: t,
                                     number_literal: false,
+                                    member_key: None,
                                 });
                             }
                         } else {
@@ -78,6 +83,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                                 decoded: "",
                                 node: part,
                                 number_literal: false,
+                                member_key: None,
                             });
                         }
                     }
@@ -95,6 +101,7 @@ pub fn request_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                         decoded: &args.decoded,
                         node: args,
                         number_literal: false,
+                        member_key: None,
                     });
                 }
             }
@@ -123,6 +130,7 @@ pub fn response_text_blocks<'a>(root: &'a Node<'a>) -> Vec<WireBlock<'a>> {
                     decoded: &content.decoded,
                     node: content,
                     number_literal: false,
+                    member_key: None,
                 });
             }
         }

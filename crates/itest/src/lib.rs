@@ -23,6 +23,8 @@ mod leak_scan;
 #[cfg(test)]
 mod matrix_check;
 #[cfg(test)]
+mod member_audit;
+#[cfg(test)]
 mod mutation;
 
 pub use harness::Harness;

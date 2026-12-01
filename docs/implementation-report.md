@@ -217,11 +217,54 @@ PHONE 假阳性（评测 g161–g164）正源于此。标签归一化（去 `` `
 2. **覆盖率目标修正**：受支持 8 类金标合计 170/200，覆盖率上限 0.85；变更文档写的
    0.925（185/200）系推算错误（漏算 15 个不可检出金标）。实测 0.85、底线全部通过。
 
-**已知限制**：Anthropic 请求路径 `tool_use.input` 对象经 `collect_input_leaves` 逐叶子
-成块，叶子检测文本只含值不含键——对象成员形态的键名上下文在文本层不可见，需另立 change
-做 codec 层设计（design §8 已否决 Node 层方案）；键名规则现覆盖的是序列化文本载体
-（`function.arguments`、input 内嵌 JSON 字符串、tool 结果 JSON、用户手写 JSON）。
+**已知限制（已于 add-anthropic-input-object-keyed-rules 修复）**：原实现把 `tool_use.input`
+逐叶子成块，叶子检测文本只含值不含键，因此 `{"password":"hunter2"}` 这种对象成员形态
+在上游请求里原样外发——同一份数据换个载体就漏，是安全缺口而非便利性问题。
 
+修复见 §4.6：块粒度升到「对象成员」，成员键作为上下文随块传递；`DETECTOR_VERSION 2 → 3`
+且 3 计入 `SECURITY_FIX_RELEASES`，v2 记录跨版本强制重扫。
+
+**仍存在的边界**：Anthropic SSE 流式路径未覆盖——工具参数是 `partial_json` 增量，
+键名上下文在拼接完成前不可判定（见该 change 的 proposal 非目标）。
+
+## 4.6 对象成员形态补全（add-anthropic-input-object-keyed-rules）
+
+**缺陷本体**：Anthropic `/v1/messages` 的 `tool_use.input` 是 JSON 对象，`collect_input_leaves`
+把它逐叶子成块，每块的检测文本只有值、没有键。键名规则需要「标签 + 值」共处一段文本，
+因此 `{"password":"hunter2"}` 在上游请求里**原样外发**。探针实测（改前）：
+
+```
+请求：{"type":"tool_use","input":{"password":"hunter2","account":"a"}}
+上游：{"type":"tool_use","input":{"password":"hunter2","account":"a"}}   ← LEAKED = true
+```
+
+**为什么不能靠改检测器解决**：叶子块里根本没有键这个字节，任何文本层规则都无从下手。
+必须改**块粒度**——这是本 change 的全部工作所在。
+
+**三个关键决策**
+
+1. **键随块传递，不拼进检测文本**。拼文本要重新构造字符串、再把合成坐标映射回原始 buffer，
+   凭空多一层换算；成员边界本来已知（`Member.value.span`），没有必要再猜。
+2. **复用身份必须含成员键**。否则 `{"password":"x","note":"x"}` 中 `note` 先登记，
+   `password` 随后直接命中复用、拿到未脱敏的 `x`——规则被复用机制绕过。这是安全缺陷。
+3. **`tool_result.content` 为对象属不合规形状，但按防御性覆盖处理**。原实现对非 Str/Array 的
+   `content` 走 `_ => {}` 静默丢弃，一个不合规客户端形状就成了完整漏检通道。
+
+**版本升级**：`DETECTOR_VERSION 2 → 3`，3 计入 `SECURITY_FIX_RELEASES`。v2 记录对对象成员形态
+完全无感知，其 masked 字节仍含明文，跨版本必须重扫。`e2e::e5` 已延伸到 v2→v3 一段。
+
+**未覆盖**：Anthropic SSE 流式路径。工具参数是 `partial_json` 增量，键名上下文在拼接完成前
+不可判定，本次只覆盖非流式的完整对象（见该 change proposal 非目标）。
+
+**变异负对照**（五项逐一变红、逐一还原、md5 校验一致）
+
+| 编号 | 变异 | 实测红点 |
+| --- | --- | --- |
+| V1 | `detect_member` 忽略 key，直接委托 `detect` | `member::m1/m4/m6/m8` 四测红 |
+| V2 | 去掉占位符短路 | `member::m5` 红（幂等被破坏） |
+| V3 | `content_identity` 去掉 member_key | `identity_distinguishes_member_key`、`member_key_blocks_cross_key_reuse` 红 |
+| V4 | `collect_input_leaves` 不填 member_key | `anthropic::m11`、`m14` 红 |
+| V5 | 成员值走文本形态字符集约束 | `member::m8` 红（含空格密码被截断） |
 ## 5. 变异负对照清单（任务 3.5/4.6/5.6，全部实测“必红”）
 
 | 摘除的保护 | 变异测试 | 复现的危险 |

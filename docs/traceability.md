@@ -10,6 +10,7 @@
 | --- | --- | --- | --- | --- |
 | cache-reuse | Content block 内容身份 | 相同文本位于不同角色 | `ldm-store reuse::identity_differs_by_role_kind_domain_and_bytes` | 通过 |
 | cache-reuse | Content block 内容身份 | 相同内容位于不同隔离域 | `ldm-store reuse::no_cross_domain_reads` | 通过 |
+| cache-reuse | Content block 内容身份 | 相同值位于不同成员键 | `ldm-store reuse::identity_distinguishes_member_key; reuse::member_key_blocks_cross_key_reuse` | 通过 |
 | cache-reuse | 精确匹配后复用已脱敏字节 | 未变化的历史块 | `ldm-itest e2e::content_block_exact_hit_skips_redetect` | 通过 |
 | cache-reuse | 精确匹配后复用已脱敏字节 | 原始 JSON 使用不同转义 | `ldm-store reuse::same_decoded_text_different_escape_bytes_are_distinct` | 通过 |
 | cache-reuse | 内容变化必须重新检测 | 历史块前部插入文本 | `ldm-itest e2e::prefix_inserted_block_must_redetect; ldm-itest mutation::mutation_reusing_old_spans_corrupts_prefixed_text` | 通过 |
@@ -95,11 +96,17 @@
 | masking-core | 键名规则的类型与恢复语义分离 | 院内编号在工具参数中需要真实值 | `ldm-itest e2e::mrn_restored_with_pii_policy` | 通过 |
 | masking-core | 键名规则的类型与恢复语义分离 | 院内编号字段未声明策略 | `ldm-itest e2e::mrn_undeclared_field_rejected` | 通过 |
 | masking-core | 键名规则变更必须强制重扫 | 从无键名规则的版本升级 | `ldm-itest e2e::e5_v1_record_rebuilt_under_routine; ldm-store reuse::routine_upgrade_keeps_old_hit_unless_crossing_security_fix` | 通过 |
+| masking-core | 结构化成员的键名识别 | 已知边界的对象成员命中键名 | `ldm-detector member::m1_key_hit_masks_whole_value` | 通过 |
+| masking-core | 结构化成员的键名识别 | 已知边界的成员键未命中但有值形态 | `ldm-detector member::m2_key_miss_but_value_has_form` | 通过 |
+| masking-core | 结构化成员的键名识别 | 键名清单与文本形态同源 | `ldm-detector member::m4_normalization_shared_with_text_form` | 通过 |
+| masking-core | 结构化成员的对象成员值类型恢复 | 对象成员的数值密码 | `ldm-detector member::m6_number_value_masked_caller_marks_literal; ldm-itest anthropic::m15_number_member_stays_valid_json` | 通过 |
 | protocol-codec | 协议按路径分派 | OpenAI 请求走 OpenAI 路径 | `ldm-itest 全量 OpenAI 回归(185 项); ldm-codec protocol::tests::p1_dispatch_matches_openai_request_blocks` | 通过 |
 | protocol-codec | 协议按路径分派 | Anthropic 请求走 Anthropic 路径 | `ldm-itest anthropic::a1_system_text_masked; ldm-codec protocol::tests::p2_anthropic_rejects_openai_shape` | 通过 |
 | protocol-codec | 协议按路径分派 | 未知路径被拒绝 | `ldm-proxy route::protocol_for_path(未知路径 None -> 404); 真实进程 POST /v1/unknown = 404 unknown_endpoint` | 通过 |
 | protocol-codec | Anthropic 请求脱敏 | 系统提示中的手机号被脱敏 | `ldm-itest anthropic::a1_system_text_masked` | 通过 |
 | protocol-codec | Anthropic 请求脱敏 | 工具参数对象中的敏感值被脱敏 | `ldm-itest anthropic::a2_tool_use_input_string_and_number_leaves_masked` | 通过 |
+| protocol-codec | Anthropic 请求脱敏 | 对象成员的键名上下文参与判定 | `ldm-itest anthropic::m11_input_object_member_key_masks_value; e2e::m20_input_object_member_masked_end_to_end` | 通过 |
+| protocol-codec | Anthropic 请求脱敏 | 对象成员键未命名单 | `ldm-itest anthropic::m12_input_object_member_key_not_in_list_untouched` | 通过 |
 | protocol-codec | Anthropic 请求脱敏 | 工具定义包含凭据被阻断 | `ldm-itest anthropic::a4_tool_schema_credential_blocks` | 通过 |
 | protocol-codec | Anthropic 响应回填 | 工具调用参数回填为可执行值 | `ldm-itest anthropic::a5_response_text_and_input_restored; anthropic::a5_response_fixture_restores_input_leaves` | 通过 |
 | protocol-codec | Anthropic 响应回填 | 鉴权槽只下发引用标签 | `ldm-itest anthropic::a6_auth_slot_mismatch_keeps_placeholder` | 通过 |
@@ -107,6 +114,9 @@
 | protocol-codec | Anthropic 流式回填 | 文本跨帧回填 | `ldm-itest anthropic::s1_anthropic_text_delta_restores_split_placeholder` | 通过 |
 | protocol-codec | Anthropic 流式回填 | 并行工具调用不串参数 | `ldm-itest anthropic::s2_two_tool_calls_accumulate_independently_in_index_order` | 通过 |
 | protocol-codec | Anthropic 流式回填 | 参数完整后下发可执行帧 | `ldm-itest anthropic::s3_synth_partial_json_parses_to_restored_executable_args; anthropic::s5_message_delta_and_stop_come_after_all_synth_frames` | 通过 |
+| protocol-codec | 对象成员块的边界与键不作为数据 | 键本身形似敏感值不被遮蔽 | `ldm-itest anthropic::m13_input_object_key_is_not_data` | 通过 |
+| protocol-codec | 对象成员块的边界与键不作为数据 | 敏感形态的成员键不进审计 | `ldm-itest member_audit::m21_pii_shaped_member_key_never_reaches_audit` | 通过 |
+| protocol-codec | 对象成员块的边界与键不作为数据 | 键名命中但值为空 | `ldm-detector member::m10_empty_and_literals_produce_nothing` | 通过 |
 | session-isolation | 三类作用域相互独立 | 无标头请求连续执行两轮 | `ldm-itest e2e::no_header_requests_share_no_state(两轮独立+token 稳定)` | 通过 |
 | session-isolation | 三类作用域相互独立 | 当前请求需要回填 | `ldm-itest e2e::e2e_downstream_rehydrates_plain_pii(当轮回填)` | 通过 |
 | session-isolation | 可信会话标头复合键 | 相同标头值来自不同租户 | `ldm-store sessions::same_header_value_different_tenants_isolated; ldm-itest e2e::trusted_header_key_isolates_tenants` | 通过 |
@@ -143,9 +153,9 @@
 
 ## 汇总
 
-- 通过: 123
+- 通过: 133
 - 通过(治理声明): 5
 - N/A-首发范围: 1
 - 通过(结构性): 1
 - 阻塞-非首发范围: 2
-- 总计: 132
+- 总计: 142
